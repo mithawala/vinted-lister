@@ -26,6 +26,10 @@ button{cursor:pointer}
 main{max-width:1180px;margin:0 auto;padding:14px}
 .settings{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:14px;margin-bottom:14px;display:grid;gap:10px}
 .settings[hidden]{display:none}
+.auth{background:var(--amber-bg);border:1px solid #f1d7a8;border-radius:var(--radius);padding:12px 14px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.auth[hidden]{display:none}
+.auth span{flex:1 1 240px}
+.auth small{flex-basis:100%;color:var(--red)}
 .empty{text-align:center;color:var(--muted);padding:60px 10px}
 .card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);margin-bottom:18px;overflow:hidden}
 .card-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
@@ -103,6 +107,7 @@ details.sold{font-size:13px;margin-bottom:12px}details.sold ul{margin:6px 0 0;pa
   <nav class="tabs" id="tabs" aria-label="Filter"></nav>
 </div></header>
 <main>
+  <div class="auth" id="auth" hidden></div>
   <section class="settings" id="settings" hidden></section>
   <div id="list"></div>
 </main>
@@ -147,7 +152,18 @@ function render() {
   const items = S.products.filter((p) => tab === "all" || p.status === tab);
   $("#list").innerHTML = items.length ? items.map(card).join("") :
     `<p class="empty">${S.products.length ? "Inget här just nu." : "Inga plagg ännu – lägg bilder i <b>inbox</b> och be Copilot att köra."}</p>`;
+  renderAuth();
   renderSettings();
+}
+
+function renderAuth() {
+  const A = S.auth || {}, el = $("#auth");
+  if (A.logged_in) { el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = A.login_running
+    ? `<span>Ett inloggningsfönster för Vinted är öppet på datorn – logga in där som vanligt. Den här sidan märker själv när du är inne.</span>`
+    : `<span>Inte inloggad på Vinted – behövs för pris, utkast och publicering. Du loggar in en gång i ett eget fönster.</span>
+       <button class="btn primary" data-login>Logga in på Vinted</button>${A.login_error ? `<small>Förra försöket: ${esc(A.login_error)}</small>` : ""}`;
 }
 
 function card(p) {
@@ -263,6 +279,12 @@ document.addEventListener("click", async (ev) => {
   if (!t) return;
   if (t.dataset.tab) { tab = t.dataset.tab; localStorage.setItem("vs-tab", tab); render(); return; }
   if (t.id === "settings-btn") { const s = $("#settings"); s.hidden = !s.hidden; t.setAttribute("aria-expanded", String(!s.hidden)); return; }
+  if (t.hasAttribute("data-login")) {
+    t.disabled = true;
+    try { const r = await api("POST", "/api/login"); S.auth = r.auth; renderAuth(); toast("Inloggningsfönstret öppnas på datorn…"); }
+    catch (e) { t.disabled = false; toast(e.message); }
+    return;
+  }
   const cardEl = t.closest(".card"); if (!cardEl) return;
   const id = cardEl.dataset.id, p = byId(id);
   if (t.dataset.open !== undefined) { openLightbox(p, Number(t.dataset.open)); return; }

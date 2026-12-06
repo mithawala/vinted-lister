@@ -25,6 +25,35 @@ from .client import VintedError
 
 WEB = Path(__file__).resolve().parent / "web"
 _ACTION_LOCK = threading.Lock()  # one Vinted action at a time
+_LOGIN: dict[str, Any] = {"running": False, "error": None}
+_LOGIN_LOCK = threading.Lock()
+
+
+def auth_state() -> dict[str, Any]:
+    from .client import VintedClient
+
+    return {"logged_in": VintedClient().logged_in, "login_running": _LOGIN["running"], "login_error": _LOGIN["error"]}
+
+
+def start_login() -> bool:
+    """Open the one-time Vinted login window (see auth.py) from the studio."""
+    with _LOGIN_LOCK:
+        if _LOGIN["running"]:
+            return False
+        _LOGIN.update(running=True, error=None)
+
+    def run() -> None:
+        from .auth import login
+
+        try:
+            login(timeout_s=900)
+        except Exception as e:  # noqa: BLE001 - shown in the studio banner
+            _LOGIN["error"] = str(e)
+        finally:
+            _LOGIN["running"] = False
+
+    threading.Thread(target=run, daemon=True).start()
+    return True
 
 _LISTING_FIELDS: dict[str, tuple[type, ...]] = {
     "title": (str,),
@@ -87,12 +116,14 @@ def view(product: dict[str, Any]) -> dict[str, Any]:
 
 def state() -> dict[str, Any]:
     items = products.all_products()
-    rev = "|".join(f"{p['id']}@{p.get('updated', '')}" for p in items)
+    auth = auth_state()
+    rev = "|".join(f"{p['id']}@{p.get('updated', '')}" for p in items) + json.dumps(auth)
     return {
         "settings": products.settings(),
         "styles": style_list(),
         "conditions": [{"key": k, "label": v[1]} for k, v in products.CONDITIONS.items()],
         "products": [view(p) for p in items],
+        "auth": auth,
         "rev": str(hash(rev)),
     }
 
@@ -255,6 +286,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._guard():
             return
         parts = [urllib.parse.unquote(p) for p in urllib.parse.urlparse(self.path).path.split("/") if p]
+        if parts == ["api", "login"]:
+            return self._json(200, {"started": start_login(), "auth": auth_state()})
         if not (len(parts) == 4 and parts[:2] == ["api", "products"] and parts[3] in ("draft", "publish", "price")):
             return self._error(404, "not found")
         from . import lister
