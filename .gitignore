@@ -10,9 +10,11 @@
 inbox/*
 posted/*
 review/*
+products/*
 !inbox/README.md
 !posted/README.md
 !review/README.md
+!products/README.md
 LISTINGS.md
 
 # Source photos (camera originals)
@@ -29,6 +31,8 @@ build/
 dist/
 
 # Temp / OS
+*.tmp
+.env.lock
 .preview/
 .playwright-mcp/
 .DS_Store

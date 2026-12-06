@@ -1,0 +1,188 @@
+---
+name: vinted-lister
+description: >-
+  Turn phone photos of clothes into honest, good-looking Vinted listings. Use
+  when the user shares or drops photos of garments (chat or inbox/) and asks to
+  "sell", "list", "lägg upp", "sälj", "gör annonser", "skapa utkast",
+  "publicera", or similar. Groups photos per garment, reads brand/size/label,
+  judges condition and defects, makes studio-style product photos without ever
+  retouching the garment, fetches Vinted's recommended price, shows everything
+  in a local review page (studio) and creates drafts or publishes on Vinted.
+---
+
+# Vinted Lister
+
+The owner wants selling clothes to be effortless: they share photos, you do the
+rest. Default to **drafts**; publish only when the owner says so ("publicera
+direkt", "lägg ut dem", "kör live").
+
+## Honesty rules (non-negotiable)
+
+Buyers must get exactly what the photos show.
+
+1. **Never generate, repaint or "fix" the garment.** Do not use image
+   generation/editing on garment photos. The photo pipeline only swaps the
+   background (garment cut out and pasted back from the original pixels) and
+   applies global light/colour, so pilling, stains, marks and wear stay visible.
+   AI image generation is only used for *empty* backdrop plates in
+   `assets/backdrops/` (listings using them are flagged `ai_photo` on Vinted).
+2. **Every visible flaw is disclosed**: list it in `defects`, say it plainly in
+   the description, and add a close-up via `details` (box around the flaw).
+   Look specifically for: pilling (noppor), stains (fläckar), marks, discolouring
+   or fading, holes, loose threads, worn cuffs/collars, broken zips/buttons,
+   peeling print, anything the owner mentions.
+3. **Condition**: used unless the owner says new. `very_good` (Mycket bra) for
+   used with no visible flaws; `good` (Bra) for visible minor wear such as
+   pilling or a small mark; `satisfactory` (Tillfredsställande) for clear flaws.
+   `new_without_tags` / `new_with_tags` only if the owner says so (or shop tags
+   are visible on the garment).
+4. **Don't invent facts.** Material only from the care label; measurements only
+   if the owner gives them; never claim "rökfritt hem", "djurfritt" etc. - that
+   belongs in the owner's footer setting in the studio.
+5. At least one **unedited** photo of the whole garment is always in the
+   listing (enforced by the code), and the description gets a one-line note
+   that backgrounds are swapped but the garment is not retouched.
+6. Check every cut-out on the product's `qa/sheet.jpg` before showing it to the
+   owner (step 5). If a cut-out lost part of the garment, use the original.
+
+## Setup (once per machine)
+
+```bash
+python -m venv .venv            # or: uv venv --python 3.12 .venv
+.venv/bin/pip install -e .      # Windows: .venv\Scripts\pip install -e .
+vinted login                    # opens a browser window once; session -> .env
+```
+
+The first `vinted photos` run downloads the cut-out model (~1 GB, BiRefNet).
+
+## Step by step
+
+### 1. Collect the photos
+- Photos pasted into VS Code chat land in VS Code's chat-image folder:
+  `vinted intake` copies new ones into `inbox/` and lists the inbox.
+- Photos dropped straight into `inbox/` need no step (HEIC/JPG/PNG all fine).
+
+### 2. Group photos per garment
+`vinted sheet` writes numbered contact sheets to `.preview/inbox-N.jpg`
+(~1250 px wide). View each sheet **once**; never view full-size originals unless
+you must read a small label - then crop just that area. Typical set: front,
+back, label/size tag, close-ups. Retakes may come much later in numbering.
+Genuine orphans (can't tell which garment) go to `review/` with an `OBS.txt`.
+
+### 3. Identify each garment
+From the photos decide: brand (label), type, section (Herr/Dam/Barn - from cut,
+label or ask once for the whole batch), size (label; letter or EU), colour(s),
+material (care label only), condition (rules above), every visible flaw with a
+box `[x0, y0, x1, y1]` as fractions of that photo for a close-up, the role of
+each photo (`front`, `back`, `side`, `label`, `detail`, `other`) and its pose
+(`flat` if laid flat, `hanging` if on a hanger/door - enables the wall backdrop).
+
+Category: `vinted catalogs <keyword>` (works offline from the bundled cache);
+pick the exact path, e.g. `2536 Herr > Kläder > Kappor & jackor > Jackor > Dunjackor`
+or `1908 Dam > Kläder > Kappor & jackor > Jackor`. Sizes per category:
+`vinted sizes --catalog <id>`; everything a category asks for:
+`vinted attributes <id>`.
+
+### 4. Create the product
+Write the JSON to a file (robust on every shell) and create the product:
+
+```bash
+vinted new --slug rab-dunjacka-m --photo IMG_0101.HEIC --photo IMG_0102.HEIC --photo IMG_0103.HEIC \
+  --roles front,back,label --poses flat,flat,flat --file .preview/rab.json
+```
+
+`--photo` takes a path, an inbox file name or a number `N` (the photo's number
+in `vinted intake`; don't write `#N` - PowerShell treats `#` as a comment).
+The photos move from `inbox/` to `products/NN-slug/source/`; upright copies
+without camera metadata go to `originals/NN-<source-name>.jpg` (see
+`vinted show <id>`). JSON shape:
+
+```json
+{
+  "listing": {
+    "title": "Rab dunjacka marinblå strl M",
+    "description": "Varm dunjacka från Rab ...\n\nSkick: Bra – noppor på vänster ärmmudd (se närbild).",
+    "brand": "Rab", "catalog_id": 2536, "size": "M", "condition": "good",
+    "colors": ["Marinblå"], "materials": ["Dun", "Polyester"],
+    "measurements": {"width_cm": 58, "length_cm": 70}
+  },
+  "defects": ["Noppor på vänster ärmmudd"],
+  "details": [{"photo": "originals/01-img-0101.jpg", "box": [0.04, 0.58, 0.22, 0.73], "label": "Noppor på ärmmudden"}],
+  "notes": "Storleken läst från lappen i nacken."
+}
+```
+
+Change anything later with `vinted set <id> --file x.json` (names such as
+brand/size/colours are resolved to Vinted ids at upload time).
+
+### 5. Make the photos and check them
+`vinted photos all` (≈10–20 s per photo on CPU) writes per photo an unedited
+`original.jpg` plus one composite per style, the close-ups, and
+`products/<id>/qa/sheet.jpg` (original | mask outline | studio | AI backdrop).
+View each sheet once and check: the magenta outline follows the whole garment
+(hood, sleeves, straps included; no floor or hanger chunks), flaws are visible
+in the composites, close-ups frame the flaw. If a photo's cut-out is wrong, set
+that photo's role to `label` (no cut-out) or the product's `style` to
+`original`, then rerun `vinted photos <id> --force`.
+
+### 6. Price
+`vinted price all` uploads the hero photo the way the upload form does and asks
+Vinted for its recommended price band (min/mid/max) and similar sold items.
+The price follows `VINTED_PRICE_STRATEGY` (default `recommended` = middle of
+the band, rounded to 10 kr). Prices the owner set by hand are kept.
+
+### 7. Let the owner review
+Make sure the studio runs (`vinted studio`, default http://127.0.0.1:8765/,
+keep it running in the background) and give the owner the link. Per garment
+they can pick a style (studio colours or AI backdrops), reorder/drop photos,
+compare any photo with the original, edit title/price/condition/description,
+and press **Spara som utkast på Vinted** or **Publicera direkt**. Everything
+autosaves to `product.json`. If the owner wants to skip review, go to step 8.
+
+### 8. Drafts / publish
+- `vinted upload all` - drafts for every product still in review.
+- `vinted upload all --publish` (or `vinted upload <id> --publish`) - publish.
+- `vinted publish <id>` / `vinted publish all` - publish existing drafts.
+Report the Vinted links. Drafts also appear among the owner's drafts in the
+Vinted app, where they can publish them too.
+
+## Writing the listing (Swedish for vinted.se)
+
+- **Title** (≤ 60 chars works best): brand + type + colour + "strl" size +
+  one key feature. "Rab dunjacka marinblå strl M", "Arket ullkappa svart strl 38".
+- **Description**: 2–4 short paragraphs - what it is and key features (hood,
+  pockets, fit, lining), material from the label, a condition sentence that
+  names every flaw and points to the close-ups, measurements if given.
+  Friendly and factual; no hype, no emoji walls, no hashtags.
+
+## CLI reference
+
+```
+vinted login | whoami                     session
+vinted intake [--hours N]                 chat images -> inbox/, list inbox
+vinted sheet [files]                      numbered contact sheets -> .preview/
+vinted new --slug S --photo F ... [--roles ..] [--poses ..] [--file J]
+vinted set <id> --file J                  merge JSON into product.json
+vinted photos <id|all> [--force]          variants, close-ups, QA sheet
+vinted show <id> | list                   inspect products
+vinted price <id|all> [--force]           Vinted's recommended price + similar sold
+vinted studio [--port 8765]               local review page
+vinted upload <id|all> [--publish]        create/update drafts (or publish)
+vinted publish <id|all|draft-id>          publish drafts
+vinted drafts | delete-draft <id>         drafts on the account
+vinted catalogs|brands|colors|sizes|attributes|conditions   lookups
+vinted draft ...                          one-off draft straight from photos (legacy)
+vinted ads | item | edit | reprice        manage live ads
+```
+
+## Notes
+- Session: `vinted login` once; tokens refresh automatically and are shared
+  safely between the CLI and the studio. On `401/403` run `vinted login` again.
+- **Image budget**: view contact sheets, not originals; ~1250 px wide max; never
+  the same image twice.
+- **Updating a draft** re-uploads the photos (reusing stale upload ids wipes a
+  draft's photos); `vinted upload` handles this.
+- **Editing a LIVE ad** uses `PUT /item_upload/items/{id}`; `vinted edit`
+  preserves photos.
+- Never commit personal data: `inbox/`, `products/`, `posted/`, `review/`,
+  `.env`, `LISTINGS.md` and `.preview/` are gitignored.

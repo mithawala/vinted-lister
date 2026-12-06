@@ -1,9 +1,21 @@
 [project]
 name = "vinted-auto-lister"
-version = "0.1.0"
-description = "Create Vinted draft listings from product photos."
-requires-python = ">=3.9"
-dependencies = ["curl_cffi>=0.7", "requests>=2.31", "pillow>=10"]
+version = "0.2.0"
+description = "Turn phone photos of clothes into honest, good-looking Vinted listings: photo studio, review page, drafts and publishing."
+requires-python = ">=3.10"
+dependencies = [
+    "curl_cffi>=0.7",
+    "requests>=2.31",
+    "pillow>=10",
+    "pillow-heif>=0.18",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "rembg[cpu]>=2.0.60",
+    "playwright>=1.45",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
 
 [project.scripts]
 vinted = "vinted.cli:main"
@@ -14,3 +26,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["vinted"]
+
+[tool.setuptools.package-data]
+vinted = ["web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

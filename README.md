@@ -2,128 +2,171 @@
 
 ![Vinted Auto-Lister — drop photos, an AI agent turns them into Vinted listings](docs/banner.png)
 
-Drop product photos into a folder and let an AI coding agent (e.g. GitHub Copilot)
-analyse them, research prices, and create **draft** listings on Vinted for you —
-then move the processed photos aside and log every listing in `LISTINGS.md`.
+Share everyday phone photos of clothes and get honest, good-looking Vinted
+listings. An AI coding agent (e.g. GitHub Copilot) reads the labels, judges the
+condition, writes the listing and asks Vinted for its recommended price. A local
+photo studio turns the photos into clean product shots **without ever
+retouching the garment**. You check everything on one page, then save drafts or
+publish.
 
-> **Unofficial.** Vinted has no public API. This project talks to Vinted's private
-> web endpoints using your own logged-in session. Automating listings may violate
-> Vinted's Terms of Service and can get your account rate-limited or suspended.
-> Use at your own risk, keep volumes human, and default to drafts.
+> **Unofficial.** Vinted has no public API. This project talks to Vinted's
+> private web endpoints using your own logged-in session. Automating listings
+> may violate Vinted's Terms of Service and can get your account rate-limited or
+> suspended. Use at your own risk, keep volumes human, and default to drafts.
 
-## Quick start
+## What you do
 
-```bash
-git clone <this-repo> && cd vinted
-python3 -m venv .venv && .venv/bin/pip install -e .
-cp .env.example .env
-.venv/bin/vinted auth import   # paste a DevTools "Copy as cURL" to fill tokens
-# drop product photos into inbox/, then ask your AI agent:
-#   "process my inbox and create Vinted drafts"
-```
+1. Put the photos in `inbox/` (or paste them into Copilot Chat): one to a few
+   per garment, any order. A photo of the size/brand label and close-ups of any
+   flaws help.
+2. Tell the agent, e.g. *"lägg upp dem som utkast"* / *"list these as drafts"*.
+3. Open the studio at <http://127.0.0.1:8765/>: pick a look per garment, check
+   title, price and text, then press **Spara som utkast på Vinted** or
+   **Publicera direkt**. Or just tell the agent to publish.
 
-The full workflow the agent follows is encoded in
-[.skills/vinted-lister/SKILL.md](.skills/vinted-lister/SKILL.md) — grouping photos
-per product, identifying brand/size/colour/condition, resolving IDs, pricing, and
-creating drafts. Your personal photos, `.env`, and `LISTINGS.md` are gitignored,
-so nothing personal is ever committed.
+The agent's full workflow lives in
+[.github/skills/vinted-lister/SKILL.md](.github/skills/vinted-lister/SKILL.md).
 
-## How it works
+## Honest photos
 
-1. **You** dump raw product photos into `inbox/` (HEIC or JPG; a few shots per item).
-2. **The agent** looks at the photos, groups them per product, reads brand / size /
-   colour / condition off the label, and picks the right Vinted category.
-3. It asks Vinted for an image-based **price suggestion** and applies your price rules.
-4. It uploads the photos and creates a **draft** listing via the Python client in `vinted/`.
-5. It moves that product's photos into `posted/NN-slug/` and appends a row to `LISTINGS.md`.
-6. Anything it is unsure about goes to `review/` for you to check.
+![Example with a synthetic test photo: phone photo, studio, AI backdrop and close-ups of the stain and pilling](docs/before-after.jpg)
 
-The Python client (`vinted/`) handles auth and the API calls. The *vision* step —
-identifying what each photo shows — is done by the agent, so you drive it from chat:
-just say e.g. *"process the next 5 products in inbox, listings in English."*
+Clean photos sell, but they must not mislead:
+
+- **The garment is never retouched.** It is cut out with a local segmentation
+  model (BiRefNet via [rembg](https://github.com/danielgatis/rembg)) and pasted
+  back from the original pixels. Only global light and colour are adjusted, the
+  same for every pixel, like a camera setting. Pilling, stains and marks stay
+  exactly as visible.
+- **Nothing on the garment can disappear.** Holes in the cut-out mask (a logo,
+  a stain) are refilled from the original, and the garment body is forced fully
+  opaque so the backdrop never shows through it.
+- **Flaws get close-ups** cropped straight from the original photo, and the
+  description names them.
+- **Every listing keeps an unedited photo**, and the description notes that
+  backgrounds are swapped but the garment is not retouched.
+- **AI only makes empty backdrops** (light oak floor, linen, concrete, white
+  wall in [assets/backdrops](assets/backdrops)). Listings that use them are
+  flagged as AI photos on Vinted, and the files carry the IPTC
+  "composite with AI" tag.
+- **No camera metadata** (GPS!) is uploaded.
+
+| Style | Background | AI |
+|---|---|---|
+| Ljus studio (default) | off-white studio sweep with soft shadow | no |
+| Ljusgrå studio / Varm beige | light grey / warm beige studio | no |
+| Trägolv / Linne / Ljus betong | flat-lay surface | backdrop only |
+| Vit vägg | wall, for garments photographed on a hanger | backdrop only |
+| Originalfoto | the photo itself, light adjusted | no |
 
 ## Setup
 
-```bash
-python3 -m venv .venv
-.venv/bin/pip install -e .       # installs deps + the `vinted` CLI
-cp .env.example .env
-.venv/bin/vinted auth import      # paste a DevTools "Copy as cURL" to fill tokens
+Python 3.10+ and Microsoft Edge or Google Chrome (for the one-time login).
+
+```powershell
+# Windows
+git clone https://github.com/mithawala/vinted-lister; cd vinted-lister
+py -3.12 -m venv .venv            # or: uv venv --python 3.12 .venv
+.venv\Scripts\pip install -e .
+.venv\Scripts\vinted login        # log in once in the browser window that opens
 ```
 
-### Getting your tokens (one-time)
+```bash
+# macOS / Linux
+git clone https://github.com/mithawala/vinted-lister && cd vinted-lister
+python3 -m venv .venv && .venv/bin/pip install -e .
+.venv/bin/vinted login
+```
 
-The easiest way is `vinted auth import`: log in to Vinted in your browser, open
-DevTools → **Network**, right-click any `https://www.vinted.<cc>/api/v2/...`
-request → **Copy → Copy as cURL**, run `vinted auth import` and paste it. It pulls
-the cookies (`access_token_web`, `refresh_token_web`, `_vinted_fr_session`,
-`datadome`, `anon_id`) and headers (`x-csrf-token`, `x-anon-id`) into `.env`.
+`vinted login` opens a browser window with a separate profile; log in to Vinted
+as usual and it closes by itself. The session is saved to `.env` (gitignored)
+and refreshes automatically. Run it again if you ever get `401`/`403`.
+(Alternative: `vinted auth import` with a DevTools "Copy as cURL".)
 
-Tokens are short-lived; re-run `vinted auth import` if you start getting `401`/`403`.
+The first photo run downloads the cut-out model (~1 GB).
 
 ## Usage
 
-The agent drives the `vinted` CLI under the hood — you can use it manually too:
+The agent drives the CLI; you can use it by hand too:
 
 ```bash
-vinted whoami
+vinted intake                       # copy new Copilot Chat images into inbox/ and list it
+vinted sheet                        # numbered contact sheets of the inbox (for grouping)
+vinted new --slug rab-dunjacka-m --photo IMG_1.HEIC --photo IMG_2.HEIC \
+  --roles front,label --poses flat,flat --file rab.json
+vinted photos all                   # studio variants, close-ups, QA sheet per garment
+vinted price all                    # Vinted's recommended price + similar sold items
+vinted studio                       # review page on http://127.0.0.1:8765/
+vinted upload all                   # drafts on Vinted (add --publish to publish)
+vinted publish all                  # publish the drafts
+vinted list | show <id>             # what's in products/
+```
+
+Lookups and live-ad management are still there:
+
+```bash
+vinted catalogs dunjacka            # category id + path (works offline from the cache)
+vinted sizes --catalog 2536         # sizes for a category
+vinted attributes 2536              # sizes, materials, package sizes for a category
 vinted brands "ralph lauren"
-vinted catalogs skjorta
-vinted draft --photo inbox/IMG_0001.jpg --photo inbox/IMG_0002.jpg \
-  --title "Ralph Lauren oxford L" --category "enfärgade skjortor" \
-  --brand "Ralph Lauren" --size L --condition very_good --color White
-
-# Manage your existing live ads (read from the account, not a local file):
-vinted ads                         # list your live listings
-vinted item 9226208711             # show one ad (id or full URL)
-
-# Edit one or many fields in a single call (only the fields you pass change;
-# photos are preserved):
-vinted edit 9226208711 \
-  --price 300 \
-  --description "new, more sales-y text" \
-  --category "enfärgade skjortor"
-
-vinted reprice --brand "Ralph Lauren" --from 350 --to 300 --dry-run
+vinted ads | item <id> | edit <id> --price 300 | reprice --brand X --from 350 --to 300
+vinted draft --photo a.jpg --title ... --category ... # one-off draft without the studio
 ```
 
-The agent works in **any language** — tell it which language to write titles and
-descriptions in.
+Titles and descriptions are written in whatever language you ask for
+(Swedish by default for vinted.se).
 
-### Categories, brands, colours & sizes are resolved live
+### Pricing
 
-You never hardcode IDs. `--category`, `--brand`, `--size`, `--color` accept plain
-keywords and are looked up against Vinted's **live** API at call time
-(`item_upload/catalogs/search`, `/brands`, `/colors`, `/size_groups`), so new or
-renamed categories just work. Vinted catalog **IDs are numeric and global** — the
-same across markets — so you can always pass an ID directly.
+By default the price is **Vinted's own recommendation**: the middle of the band
+the upload form suggests for that category, brand, condition and photo,
+rounded to 10 kr. Set `VINTED_PRICE_STRATEGY=premium` (top of the band) or
+`quick` (bottom) in `.env`, and `VINTED_PRICE_ROUND` for the rounding. Prices
+you set by hand are kept. Brand rules in `vinted/pricing.py` (`BRAND_PRICE`)
+apply to shirts only.
 
-The files in `data/` (`catalog_lookup_<domain>.json`) are only a **display cache**
-that labels an ID with its human path (e.g. `Herr > Skjortor > Enfärgade`); they are
-not the source of truth. To refresh them or build a cache for another market
-(e.g. English `vinted.co.uk`), set `VINTED_DOMAIN` in `.env` and run:
+### Settings
+
+In `.env`: `VINTED_DOMAIN` (default `se`), `VINTED_PRICE_STRATEGY`,
+`VINTED_PRICE_ROUND`, `VINTED_BROWSER` (browser for `vinted login`). In the
+studio's **Inställningar**: default style, the photo note, and a fixed footer
+for every description (e.g. "Rökfritt hem. Samfraktar gärna!").
+
+## How it works
+
+```
+inbox/       you drop raw photos here (or `vinted intake` copies chat images)
+products/    one folder per garment: originals, variants, close-ups, QA, product.json
+vinted/      the Python package
+  photos.py    cut-out, backdrops, global correction, close-ups, contact sheets
+  products.py  product folders, photo order, the "always one unedited photo" rule
+  studio.py    local review server (web/index.html)
+  lister.py    price, draft, publish
+  client.py    Vinted web API (curl_cffi with Chrome TLS fingerprint)
+  auth.py      `vinted login` via a real browser window
+assets/      AI-generated empty backdrop plates
+data/        cached category tree (display only; ids are resolved live)
+posted/ review/  legacy one-off drafts / photos the agent was unsure about
+```
+
+Categories, brands, sizes, materials and package sizes are resolved against
+Vinted's live upload-form endpoints at call time, per category. Category ids
+are global across markets; `python tools/fetch_catalogs.py` refreshes the
+display cache for your `VINTED_DOMAIN`.
+
+## Security and privacy
+
+- `.env`, photos, `products/`, `LISTINGS.md` and previews are gitignored.
+- The studio listens on 127.0.0.1 only, checks the `Host` header and needs a
+  per-start secret token for every change, so other web pages cannot drive it.
+- The login window uses its own browser profile and then hands the session to
+  this tool; token refreshes are locked across processes so Vinted never sees a
+  reused refresh token.
+- Type secrets into `.env` yourself; don't paste them into chat.
+
+## Tests
 
 ```bash
-python tools/fetch_catalogs.py   # writes data/catalog_lookup_<domain>.json
+pip install -e .[dev]
+pytest
 ```
-
-```
-inbox/    you dump raw product photos here (unsorted)
-posted/   processed products (one subfolder per item) after a draft is created
-review/   products the agent was unsure about — you check and move to inbox/
-vinted/   the Python client (auth, upload_photo, pricing, create/update draft)
-data/     cached reference data (catalog tree, etc.)
-tools/    one-off and helper scripts
-LISTINGS.md  log of every draft created
-```
-
-## Pricing
-
-Brand rules live in `vinted/pricing.py` (`BRAND_PRICE`). Brands without a rule
-fall back to Vinted's **premium** price suggestion. Edit the map to your own prices.
-
-## Security
-
-- `.env` and all tokens are gitignored. Never commit credentials.
-- Type secrets directly into `.env`; don't paste them into chat.
-- Rotate tokens by logging out/in on Vinted if they are ever exposed.

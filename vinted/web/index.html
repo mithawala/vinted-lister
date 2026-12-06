@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vinted Studio</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#f5f4f1;--card:#fff;--ink:#1d1d1b;--muted:#6b6a66;--line:#e4e2dd;--accent:#0a7579;--accent-ink:#fff;
+--amber:#b26b00;--amber-bg:#fff3df;--teal-bg:#e2f3f3;--green:#1f7a3a;--green-bg:#e3f4e8;--red:#b3261e;--red-bg:#fde8e6;
+--radius:14px;--shadow:0 1px 2px rgba(0,0,0,.05),0 4px 16px rgba(0,0,0,.05)}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.top{position:sticky;top:0;z-index:5;background:rgba(245,244,241,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.top-inner{max-width:1180px;margin:0 auto;padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.brand{font-weight:700;font-size:17px;letter-spacing:-.01em;margin-right:auto}
+.brand small{display:block;font-weight:400;font-size:12px;color:var(--muted)}
+.tabs{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;order:3;flex:1 1 100%}
+@media(min-width:760px){.tabs{order:2;flex:0 1 auto}#settings-btn{order:3}}
+.tab{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;white-space:nowrap}
+.tab[aria-selected=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+.icon-btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:6px 10px}
+main{max-width:1180px;margin:0 auto;padding:14px}
+.settings{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:14px;margin-bottom:14px;display:grid;gap:10px}
+.settings[hidden]{display:none}
+.empty{text-align:center;color:var(--muted);padding:60px 10px}
+.card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);margin-bottom:18px;overflow:hidden}
+.card-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.card-head h2{font-size:16px;margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.num{color:var(--muted);font-variant-numeric:tabular-nums}
+.chip{font-size:12px;border-radius:999px;padding:3px 9px;white-space:nowrap;font-weight:600}
+.st-review{background:var(--amber-bg);color:var(--amber)}.st-draft{background:var(--teal-bg);color:var(--accent)}
+.st-published{background:var(--green-bg);color:var(--green)}.st-dirty{background:#fff;border:1px solid var(--amber);color:var(--amber)}
+.card-body{display:grid;grid-template-columns:1fr;gap:0}
+@media(min-width:900px){.card-body{grid-template-columns:minmax(0,46%) minmax(0,1fr)}.media{border-right:1px solid var(--line)}}
+.media,.fields{padding:14px;min-width:0}
+.hero{display:block;width:100%;max-width:440px;margin:0 auto 12px;border:0;padding:0;background:#eee;border-radius:12px;overflow:hidden;aspect-ratio:3/4}
+.hero img{width:100%;height:100%;object-fit:cover;display:block}
+.section-label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:10px 0 6px;font-weight:600}
+.styles{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity}
+@media(min-width:900px){.styles{flex-wrap:wrap;overflow:visible}}
+.style-chip{flex:0 0 auto;width:84px;border:2px solid transparent;background:none;padding:0;border-radius:10px;text-align:center;scroll-snap-align:start}
+.style-chip img{width:80px;height:106px;object-fit:cover;border-radius:8px;display:block;background:#eee}
+.style-chip span{display:block;font-size:11.5px;line-height:1.2;margin-top:4px}
+.style-chip em{display:inline-block;font-style:normal;font-size:10px;background:#efe9ff;color:#5b3fb5;border-radius:6px;padding:0 5px;margin-top:2px}
+.style-chip[aria-pressed=true]{border-color:var(--accent)}
+.strip{list-style:none;margin:0;padding:0 0 4px;display:flex;gap:8px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.slot{flex:0 0 auto;width:92px;position:relative}
+.slot img{width:92px;height:122px;object-fit:cover;border-radius:8px;display:block;background:#eee;cursor:zoom-in}
+.slot.excluded img{opacity:.3;filter:grayscale(1)}
+.badge{position:absolute;top:4px;left:4px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;border-radius:6px;padding:0 5px}
+.tag{position:absolute;top:4px;right:4px;font-size:10px;border-radius:6px;padding:0 5px;background:#fff;color:var(--ink)}
+.tag.ai{background:#efe9ff;color:#5b3fb5}.tag.orig{background:var(--green-bg);color:var(--green)}.tag.det{background:var(--amber-bg);color:var(--amber)}
+.slot-actions{display:flex;justify-content:space-between;margin-top:4px}
+.slot-actions button{border:1px solid var(--line);background:#fff;border-radius:8px;min-width:28px;height:28px;padding:0 6px;font-size:13px}
+.slot-actions button:disabled{opacity:.35;cursor:default}
+.hint{font-size:12px;color:var(--muted);margin:6px 0 0}
+label{display:block;font-size:13px;color:var(--muted);margin:0 0 4px}
+.field{margin-bottom:12px}
+.field input,.field select,.field textarea{width:100%;border:1px solid var(--line);border-radius:10px;padding:9px 11px;background:#fff;color:var(--ink)}
+.field input[type=checkbox]{width:auto;margin-right:6px}
+.field textarea{min-height:180px;resize:vertical;line-height:1.5}
+.field input:focus,.field select:focus,.field textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+.count{float:right;font-size:11px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.band{background:#f7f7f5;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;margin:-4px 0 12px}
+.band .quick{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.band button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:3px 10px;font-size:12.5px}
+.defects{background:var(--amber-bg);border-radius:10px;padding:9px 12px;margin-bottom:12px;font-size:13.5px}
+.defects strong{color:var(--amber)}.defects ul{margin:4px 0 0;padding-left:18px}
+.facts{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font-size:13.5px;margin:0 0 12px}
+.facts dt{color:var(--muted)}.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+details.sold{font-size:13px;margin-bottom:12px}details.sold ul{margin:6px 0 0;padding-left:18px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 14px;font-weight:600;text-decoration:none;color:var(--ink);display:inline-flex;align-items:center;gap:6px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn:disabled{opacity:.55;cursor:progress}
+.save-state{font-size:12px;color:var(--muted);margin:8px 0 0;min-height:1em}
+.error{background:var(--red-bg);color:var(--red);border-radius:10px;padding:8px 10px;font-size:13px;margin:8px 0 0;white-space:pre-wrap}
+.notes{font-size:12.5px;color:var(--muted);margin:0 0 12px}
+.lightbox{position:fixed;inset:0;background:rgba(15,15,14,.94);z-index:20;display:flex;flex-direction:column}
+.lightbox[hidden]{display:none}
+.lb-bar{display:flex;gap:8px;align-items:center;padding:10px 12px;color:#fff;flex-wrap:wrap}
+.lb-bar .cap{flex:1 1 200px;font-size:13px;min-width:0}
+.lb-bar button{background:rgba(255,255,255,.12);border:0;color:#fff;border-radius:10px;padding:8px 12px}
+.lb-bar button[hidden]{display:none}
+.lb-stage{flex:1;display:flex;gap:10px;align-items:center;justify-content:center;padding:0 10px 10px;min-height:0}
+.lb-stage figure{margin:0;flex:1;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:0}
+.lb-stage img{max-width:100%;max-height:calc(100% - 22px);object-fit:contain;border-radius:6px}
+.lb-stage figcaption{color:#ccc;font-size:12px;margin-top:4px}
+@media(max-width:640px){.lb-stage.compare{flex-direction:column}.lb-stage.compare figure{height:50%}}
+.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;z-index:30;max-width:92vw}
+.toast[hidden]{display:none}
+</style>
+</head>
+<body>
+<header class="top"><div class="top-inner">
+  <div class="brand">Vinted Studio<small>Välj stil, kolla texten, skapa utkast</small></div>
+  <button class="icon-btn" id="settings-btn" aria-expanded="false">Inställningar</button>
+  <nav class="tabs" id="tabs" aria-label="Filter"></nav>
+</div></header>
+<main>
+  <section class="settings" id="settings" hidden></section>
+  <div id="list"></div>
+</main>
+<div class="lightbox" id="lightbox" hidden>
+  <div class="lb-bar"><button id="lb-prev" aria-label="Föregående">◀</button><div class="cap" id="lb-cap"></div>
+    <button id="lb-compare">Jämför med original</button><button id="lb-next" aria-label="Nästa">▶</button><button id="lb-close">Stäng</button></div>
+  <div class="lb-stage" id="lb-stage"></div>
+</div>
+<div class="toast" id="toast" hidden></div>
+<script>
+const TOKEN = "__STUDIO_TOKEN__";
+const STATUS = {review: "Att granska", draft: "Utkast på Vinted", published: "Publicerad"};
+let S = {products: [], styles: [], conditions: [], settings: {}, rev: ""};
+let tab = localStorage.getItem("vs-tab") || "review";
+const busy = new Set();
+const timers = {};
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const kr = (v) => (v == null || isNaN(v)) ? "–" : Math.round(v).toLocaleString("sv-SE") + " kr";
+
+async function api(method, url, body) {
+  const r = await fetch(url, {method, headers: {"Content-Type": "application/json", "X-Studio-Token": TOKEN},
+                              body: body === undefined ? undefined : JSON.stringify(body)});
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(timers.toast); timers.toast = setTimeout(() => t.hidden = true, 4200); }
+const byId = (id) => S.products.find((p) => p.id === id);
+
+async function load(force) {
+  const data = await api("GET", "/api/state");
+  if (!force && data.rev === S.rev) return;
+  S = data; render();
+}
+
+function render() {
+  const counts = {review: 0, draft: 0, published: 0};
+  S.products.forEach((p) => counts[p.status] = (counts[p.status] || 0) + 1);
+  const tabs = [["review", "Att granska"], ["draft", "Utkast"], ["published", "Publicerade"], ["all", "Alla"]];
+  $("#tabs").innerHTML = tabs.map(([k, l]) => `<button class="tab" role="tab" data-tab="${k}" aria-selected="${tab === k}">${l} (${k === "all" ? S.products.length : counts[k] || 0})</button>`).join("");
+  const items = S.products.filter((p) => tab === "all" || p.status === tab);
+  $("#list").innerHTML = items.length ? items.map(card).join("") :
+    `<p class="empty">${S.products.length ? "Inget här just nu." : "Inga plagg ännu – lägg bilder i <b>inbox</b> och be Copilot att köra."}</p>`;
+  renderSettings();
+}
+
+function card(p) {
+  const L = p.listing || {};
+  const included = p.slots.filter((s) => s.included);
+  const hero = included[0] || p.slots[0];
+  const statusChip = `<span class="chip st-${p.status}">${STATUS[p.status] || p.status}</span>` + (p.dirty ? ` <span class="chip st-dirty">Ändrad – ej uppdaterad på Vinted</span>` : "");
+  const styles = p.styles.map((s) => `<button class="style-chip" data-style="${esc(s.key)}" aria-pressed="${s.key === p.style}">
+      <img loading="lazy" src="${esc(s.thumb)}" alt=""><span>${esc(s.label)}</span>${s.ai ? "<em>AI-bakgrund</em>" : ""}</button>`).join("");
+  let n = 0;
+  const strip = p.slots.map((s, i) => {
+    const num = s.included ? ++n : "";
+    const tag = s.kind === "detail" ? `<span class="tag det">Närbild</span>` : s.kind === "original" ? `<span class="tag orig">Original</span>` : s.ai ? `<span class="tag ai">AI-bakgrund</span>` : "";
+    return `<li class="slot ${s.included ? "" : "excluded"}" data-key="${esc(s.key)}">
+      <img loading="lazy" src="${esc(s.thumb)}" alt="${esc(s.label || s.role || "")}" data-open="${i}">
+      ${num ? `<span class="badge">${num}</span>` : ""}${tag}
+      <div class="slot-actions"><button data-move="-1" ${i === 0 ? "disabled" : ""} aria-label="Flytta vänster">◀</button>
+      <button data-toggle ${s.locked ? "disabled title='Minst ett oredigerat foto måste vara med'" : ""} aria-label="Ta med eller ta bort">${s.included ? "✓" : "✕"}</button>
+      <button data-move="1" ${i === p.slots.length - 1 ? "disabled" : ""} aria-label="Flytta höger">▶</button></div></li>`;
+  }).join("");
+  const band = L.price_band;
+  const bandHtml = band ? `<div class="band">Vinted rekommenderar <b>${kr(band.min)}–${kr(band.max)}</b> (mitt ${kr(band.mid)})
+      <div class="quick"><button data-price="${band.min}">Snabb: ${kr(band.min)}</button><button data-price="${band.mid}">Rek: ${kr(band.mid)}</button><button data-price="${band.max}">Hög: ${kr(band.max)}</button></div></div>`
+    : `<div class="band">Inget prisförslag hämtat än. <div class="quick"><button data-action="price">Hämta Vinteds pris</button></div></div>`;
+  const sold = (L.similar_sold || []).filter((x) => x.title);
+  const soldHtml = sold.length ? `<details class="sold"><summary>Liknande sålda på Vinted (${sold.length})</summary><ul>${sold.map((x) => `<li>${esc(x.title)} – ${kr(x.price)}${x.condition ? " · " + esc(x.condition) : ""}</li>`).join("")}</ul></details>` : "";
+  const conds = S.conditions.map((c) => `<option value="${c.key}" ${c.key === L.condition ? "selected" : ""}>${esc(c.label)}</option>`).join("");
+  const facts = [["Märke", L.brand], ["Storlek", L.size], ["Kategori", L.category_path || L.category], ["Färg", (L.colors || []).join(", ")], ["Material", (L.materials || []).join(", ")]]
+    .filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+  const V = p.vinted || {};
+  const isBusy = busy.has(p.id);
+  let actions;
+  if (p.status === "published") {
+    actions = `<a class="btn primary" href="${esc(V.url)}" target="_blank" rel="noopener">Visa annonsen ↗</a>`;
+  } else if (p.status === "draft") {
+    actions = (p.dirty ? `<button class="btn" data-action="draft" ${isBusy ? "disabled" : ""}>Uppdatera utkastet</button>` : "") +
+      `<button class="btn primary" data-action="publish" ${isBusy ? "disabled" : ""}>Publicera</button>
+       <a class="btn" href="${esc(V.edit_url)}" target="_blank" rel="noopener">Öppna utkastet ↗</a>`;
+  } else {
+    actions = `<button class="btn primary" data-action="draft" ${isBusy ? "disabled" : ""}>Spara som utkast på Vinted</button>
+      <button class="btn" data-action="publish" ${isBusy ? "disabled" : ""}>Publicera direkt</button>`;
+  }
+  const ro = p.status === "published" ? "disabled" : "";
+  return `<article class="card" data-id="${esc(p.id)}">
+    <header class="card-head"><span class="num">#${esc(p.id.split("-")[0])}</span><h2>${esc(L.title || p.id)}</h2>${statusChip}</header>
+    <div class="card-body">
+      <section class="media">
+        <button class="hero" data-open="${p.slots.indexOf(hero)}" aria-label="Visa stor bild"><img src="${esc(hero ? hero.thumb : "")}" alt=""></button>
+        <div class="section-label">Stil för alla bilder</div><div class="styles">${styles}</div>
+        <div class="section-label">Bilder i annonsen (${included.length})</div><ol class="strip">${strip}</ol>
+        <p class="hint">Plagget är aldrig retuscherat. Minst ett oredigerat originalfoto följer alltid med. Tryck på en bild för att jämföra med originalet.</p>
+      </section>
+      <section class="fields">
+        ${p.defects.length ? `<div class="defects"><strong>Synliga defekter (nämns i texten och syns på bilderna)</strong><ul>${p.defects.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div>` : ""}
+        ${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ""}
+        <div class="field"><label for="t-${esc(p.id)}">Titel <span class="count" data-count="title">${(L.title || "").length}/100</span></label>
+          <input id="t-${esc(p.id)}" data-field="title" maxlength="100" value="${esc(L.title)}" ${ro}></div>
+        <div class="row">
+          <div class="field"><label for="p-${esc(p.id)}">Pris (kr)</label><input id="p-${esc(p.id)}" data-field="price" type="number" inputmode="numeric" min="1" step="1" value="${L.price ?? ""}" ${ro}></div>
+          <div class="field"><label for="c-${esc(p.id)}">Skick</label><select id="c-${esc(p.id)}" data-field="condition" ${ro}>${conds}</select></div>
+        </div>
+        ${p.status === "published" ? "" : bandHtml}
+        <dl class="facts">${facts}</dl>
+        <div class="field"><label for="d-${esc(p.id)}">Beskrivning <span class="count" data-count="description">${(L.description || "").length}</span></label>
+          <textarea id="d-${esc(p.id)}" data-field="description" ${ro}>${esc(L.description)}</textarea></div>
+        ${soldHtml}
+        <div class="actions">${actions}</div>
+        <p class="save-state" data-save></p>
+        ${p.error ? `<p class="error">${esc(p.error)}</p>` : ""}
+      </section>
+    </div></article>`;
+}
+
+function renderSettings() {
+  const st = S.settings || {};
+  const opts = S.styles.map((s) => `<option value="${s.key}" ${s.key === st.default_style ? "selected" : ""}>${esc(s.label)}${s.ai ? " (AI-bakgrund)" : ""}</option>`).join("");
+  $("#settings").innerHTML = `
+    <div class="field"><label for="set-style">Standardstil (gäller plagg där du inte valt egen stil)</label><select id="set-style" data-setting="default_style">${opts}</select></div>
+    <div class="field"><label><input type="checkbox" data-setting="photo_note" ${st.photo_note === false ? "" : "checked"}>Skriv i beskrivningen att bakgrunden är bytt men plagget oretuscherat</label></div>
+    <div class="field"><label for="set-footer">Fast text sist i varje beskrivning (t.ex. "Rökfritt hem. Samfraktar gärna!")</label><textarea id="set-footer" data-setting="description_footer" style="min-height:70px">${esc(st.description_footer || "")}</textarea></div>`;
+}
+
+function replaceCard(view) {
+  const i = S.products.findIndex((p) => p.id === view.id);
+  if (i >= 0) S.products[i] = view; else S.products.push(view);
+  const el = document.querySelector(`.card[data-id="${CSS.escape(view.id)}"]`);
+  if (!el || (tab !== "all" && view.status !== tab)) { render(); return; }
+  const a = document.activeElement;
+  const keep = a && el.contains(a) && a.dataset.field ? {field: a.dataset.field, v: a.value, s: a.selectionStart, e: a.selectionEnd} : null;
+  const tmp = document.createElement("div"); tmp.innerHTML = card(view);
+  const fresh = tmp.firstElementChild; el.replaceWith(fresh);
+  if (keep) {  // keep typing where you were; the server copy may lag behind the debounce
+    const n = fresh.querySelector(`[data-field="${keep.field}"]`);
+    if (n) { n.value = keep.v; n.focus(); try { n.setSelectionRange(keep.s, keep.e); } catch (e) {} }
+  }
+}
+
+async function patch(id, body, quiet) {
+  const se = () => document.querySelector(`.card[data-id="${CSS.escape(id)}"] [data-save]`);
+  if (se()) se().textContent = "Sparar…";
+  try {
+    const view = await api("PUT", `/api/products/${encodeURIComponent(id)}`, body);
+    const old = byId(id);
+    if (quiet && old && old.dirty === view.dirty) {
+      S.products[S.products.indexOf(old)] = view;
+    } else replaceCard(view);
+    if (se()) se().textContent = "Sparat ✓";
+  } catch (e) { if (se()) se().textContent = ""; toast(e.message); }
+}
+
+document.addEventListener("click", async (ev) => {
+  const t = ev.target.closest("button, img[data-open]");
+  if (!t) return;
+  if (t.dataset.tab) { tab = t.dataset.tab; localStorage.setItem("vs-tab", tab); render(); return; }
+  if (t.id === "settings-btn") { const s = $("#settings"); s.hidden = !s.hidden; t.setAttribute("aria-expanded", String(!s.hidden)); return; }
+  const cardEl = t.closest(".card"); if (!cardEl) return;
+  const id = cardEl.dataset.id, p = byId(id);
+  if (t.dataset.open !== undefined) { openLightbox(p, Number(t.dataset.open)); return; }
+  if (t.dataset.style) { if (p.status !== "published") patch(id, {style: t.dataset.style}); return; }
+  if (t.dataset.price) { const v = Math.round(Number(t.dataset.price)); $('[data-field="price"]', cardEl).value = v; patch(id, {listing: {price: v}}, true); return; }
+  if (t.dataset.move || t.hasAttribute("data-toggle")) {
+    if (p.status === "published") return;
+    const keys = p.slots.map((s) => s.key);
+    const key = t.closest(".slot").dataset.key, i = keys.indexOf(key);
+    if (t.dataset.move) {
+      const j = i + Number(t.dataset.move); if (j < 0 || j >= keys.length) return;
+      [keys[i], keys[j]] = [keys[j], keys[i]]; patch(id, {order: keys});
+    } else {
+      const ex = new Set(p.slots.filter((s) => !s.included).map((s) => s.key));
+      ex.has(key) ? ex.delete(key) : ex.add(key); patch(id, {excluded: [...ex]});
+    }
+    return;
+  }
+  const action = t.dataset.action;
+  if (action) {
+    if (action === "publish" && !confirm("Publicera annonsen på Vinted nu? Den blir synlig för alla direkt.")) return;
+    busy.add(id); replaceCard(p);
+    const label = {draft: "Laddar upp bilder och sparar utkast…", publish: "Publicerar…", price: "Hämtar Vinteds pris…"}[action];
+    const se = document.querySelector(`.card[data-id="${CSS.escape(id)}"] [data-save]`); if (se) se.textContent = label;
+    try {
+      const view = await api("POST", `/api/products/${encodeURIComponent(id)}/${action}`);
+      busy.delete(id); replaceCard(view);
+      toast({draft: "Utkastet är sparat på Vinted ✓", publish: "Publicerad på Vinted ✓", price: "Pris hämtat ✓"}[action]);
+    } catch (e) { busy.delete(id); await load(true); toast(e.message); }
+  }
+});
+
+document.addEventListener("input", (ev) => {
+  const el = ev.target;
+  if (el.dataset.setting !== undefined) {
+    clearTimeout(timers.settings);
+    timers.settings = setTimeout(async () => {
+      const v = el.type === "checkbox" ? el.checked : el.value;
+      try { const r = await api("PUT", "/api/settings", {[el.dataset.setting]: v}); S.settings = r.settings; toast("Inställning sparad ✓"); await load(true); }
+      catch (e) { toast(e.message); }
+    }, el.type === "checkbox" || el.tagName === "SELECT" ? 0 : 600);
+    return;
+  }
+  const field = el.dataset.field; if (!field) return;
+  const cardEl = el.closest(".card"), id = cardEl.dataset.id;
+  const cnt = $(`[data-count="${field}"]`, cardEl);
+  if (cnt) cnt.textContent = field === "title" ? `${el.value.length}/100` : el.value.length;
+  const se = $("[data-save]", cardEl); if (se) se.textContent = "…";
+  clearTimeout(timers[id + field]);
+  timers[id + field] = setTimeout(() => {
+    let v = el.value;
+    if (field === "price") { v = v === "" ? null : Math.round(Number(v)); if (v !== null && !(v > 0)) return; }
+    patch(id, {listing: {[field]: v}}, true);
+  }, field === "condition" ? 0 : 700);
+});
+document.addEventListener("change", (ev) => {
+  const el = ev.target;
+  if (el.dataset.field === "condition" || (el.dataset.setting !== undefined && (el.type === "checkbox" || el.tagName === "SELECT")))
+    el.dispatchEvent(new Event("input", {bubbles: true}));
+});
+
+// ---- lightbox
+let LB = {p: null, i: 0, compare: false};
+function openLightbox(p, i) { LB = {p, i: Math.max(0, i), compare: false}; $("#lightbox").hidden = false; drawLightbox(); }
+function drawLightbox() {
+  const s = LB.p.slots[LB.i]; if (!s) return;
+  const kind = s.kind === "detail" ? "Närbild från originalfotot" : s.kind === "original" ? "Originalfoto (bara ljuset justerat)" : (s.ai ? "AI-genererad bakgrund – plagget är originalfotot" : "Bytt bakgrund – plagget är originalfotot");
+  $("#lb-cap").textContent = `Bild ${LB.i + 1}/${LB.p.slots.length} · ${kind}${s.label ? " · " + s.label : ""}`;
+  const canCompare = s.kind === "styled";
+  $("#lb-compare").hidden = !canCompare;
+  $("#lb-compare").textContent = LB.compare ? "Visa en bild" : "Jämför med original";
+  const stage = $("#lb-stage"); stage.classList.toggle("compare", LB.compare && canCompare);
+  stage.innerHTML = (LB.compare && canCompare)
+    ? `<figure><img src="${esc(s.original_url)}" alt=""><figcaption>Originalfoto</figcaption></figure><figure><img src="${esc(s.url)}" alt=""><figcaption>I annonsen</figcaption></figure>`
+    : `<figure><img src="${esc(s.url)}" alt=""></figure>`;
+}
+$("#lb-close").onclick = () => $("#lightbox").hidden = true;
+$("#lb-prev").onclick = () => { LB.i = (LB.i - 1 + LB.p.slots.length) % LB.p.slots.length; drawLightbox(); };
+$("#lb-next").onclick = () => { LB.i = (LB.i + 1) % LB.p.slots.length; drawLightbox(); };
+$("#lb-compare").onclick = () => { LB.compare = !LB.compare; drawLightbox(); };
+document.addEventListener("keydown", (e) => {
+  if ($("#lightbox").hidden) return;
+  if (e.key === "Escape") $("#lightbox").hidden = true;
+  if (e.key === "ArrowLeft") $("#lb-prev").click();
+  if (e.key === "ArrowRight") $("#lb-next").click();
+});
+
+// ---- live refresh: new products appear while the page is open
+setInterval(() => {
+  const a = document.activeElement;
+  if (document.hidden || busy.size || !$("#lightbox").hidden || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) return;
+  load(false).catch(() => {});
+}, 8000);
+load(true).catch((e) => toast(e.message));
+</script>
+</body>
+</html>

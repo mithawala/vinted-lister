@@ -1,79 +1,155 @@
 """`vinted` command-line interface.
 
-Usable by a human (manually add an item) and by an AI agent (which reads
-.skills/vinted-lister/SKILL.md and drives these subcommands).
+Usable by a human and by an AI agent (which reads
+.github/skills/vinted-lister/SKILL.md and drives these subcommands).
 
-Run:  PYTHONPATH=. .venv/bin/python -m vinted <command> ...
-  or:  ./vinted <command> ...
+Run:  vinted <command> ...   (after `pip install -e .`)
+  or: python -m vinted <command> ...
 """
 
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-from .client import VintedClient
+from .client import VintedClient, VintedError, jwt_claims
+from .config import load_env, update_env
 from .lister import create_listing
-from .resolve import CONDITION_IDS, Resolver
+from .resolve import Resolver
 
 ROOT = Path(__file__).resolve().parent.parent
-ENV_FILE = ROOT / ".env"
+PREVIEW = ROOT / ".preview"
 
 
 # --------------------------------------------------------------------------- helpers
 def _client() -> VintedClient:
-    try:
-        return VintedClient()
-    except Exception as e:  # noqa: BLE001
-        sys.exit(f"setup/auth error: {e}\nFill .env (see .env.example / `vinted auth import`).")
+    c = VintedClient()
+    if not c.logged_in:
+        sys.exit("Not logged in to Vinted. Run `vinted login` (opens a browser window once).")
+    return c
 
 
-def _jwt_sub(token: str) -> str:
-    try:
-        payload = token.split(".")[1]
-        payload += "=" * (-len(payload) % 4)
-        return str(json.loads(base64.urlsafe_b64decode(payload)).get("sub", ""))
-    except Exception:  # noqa: BLE001
-        return ""
+def _refs(values: list[str], statuses: tuple[str, ...] | None = None) -> list[dict]:
+    from . import products
+
+    if values == ["all"]:
+        items = products.all_products()
+        return [p for p in items if statuses is None or p.get("status") in statuses]
+    return [products.load(v) for v in values]
 
 
-# --------------------------------------------------------------------------- commands
+# --------------------------------------------------------------------------- account
 def cmd_whoami(_a) -> None:
     c = _client()
-    uid = c.env.get("VINTED_USER_ID") or _jwt_sub(c.env.get("VINTED_ACCESS_TOKEN_WEB", ""))
-    r = c.get(f"{c.base}/users/{uid}", timeout=30)
-    if r.status_code != 200:
-        sys.exit(f"not authenticated ({r.status_code}). Re-import tokens: `vinted auth import`.")
-    u = r.json().get("user", {})
-    print(f"Logged in as {u.get('login')} (id {u.get('id')}, {u.get('country_code')})")
+    try:
+        u = c.current_user()
+    except VintedError as e:
+        sys.exit(f"not authenticated: {e}\nRun `vinted login`.")
+    print(f"Logged in as {u.get('login')} (id {u.get('id')}, {u.get('country_code') or c.domain})")
 
 
+def cmd_login(a) -> None:
+    from .auth import login
+
+    values = login(domain=a.domain, timeout_s=a.timeout)
+    print(f"Saved a Vinted session for user {values.get('VINTED_USER_ID') or '?'} to .env")
+    cmd_whoami(None)
+
+
+def _read_clipboard() -> str:
+    cmds = [["pbpaste"], ["wl-paste"], ["xclip", "-selection", "clipboard", "-o"]]
+    if sys.platform == "win32":
+        cmds.insert(0, ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"])
+    for cmd in cmds:
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout
+        except (FileNotFoundError, subprocess.SubprocessError):
+            continue
+    return ""
+
+
+def cmd_auth_import(a) -> None:
+    raw = a.curl
+    if a.file:
+        raw = Path(a.file).read_text(encoding="utf-8")
+    if not raw.strip():
+        raw = _read_clipboard()
+        if raw.strip():
+            print("Read 'Copy as cURL' from your clipboard.")
+    if not raw.strip():
+        print("Paste the DevTools 'Copy as cURL' of a vinted /api/v2 request, then press Ctrl-D (Ctrl-Z Enter on Windows):")
+        raw = sys.stdin.read()
+
+    def header(name: str) -> str:
+        # handles -H 'name: v', -H "name: v", Chrome's -H $'name: v' and cmd/PowerShell ^" quoting
+        m = re.search(rf"-H\s+\^?\$?(['\"])\s*{name}:\s*(.*?)\^?\1", raw, re.I | re.S)
+        return m.group(2).strip() if m else ""
+
+    cookie_blob = header("cookie")
+    if not cookie_blob:
+        m = re.search(r"(?:-b|--cookie)\s+\^?\$?(['\"])(.*?)\^?\1", raw, re.S)
+        cookie_blob = m.group(2) if m else ""
+    cookies = dict(re.findall(r"(\w[\w\-.]*)=([^;]+?)(?:;|$)", cookie_blob))
+
+    values = {}
+    for ck, env_key in [
+        ("access_token_web", "VINTED_ACCESS_TOKEN_WEB"),
+        ("refresh_token_web", "VINTED_REFRESH_TOKEN_WEB"),
+        ("_vinted_fr_session", "VINTED_COOKIE_VINTED_SESSION"),
+        ("datadome", "VINTED_COOKIE_DATADOME"),
+        ("anon_id", "VINTED_COOKIE_ANON_ID"),
+    ]:
+        if cookies.get(ck):
+            values[env_key] = cookies[ck].strip()
+    if header("x-csrf-token"):
+        values["VINTED_CSRF_TOKEN"] = header("x-csrf-token")
+    if header("x-anon-id") or cookies.get("anon_id"):
+        values["VINTED_ANON_ID"] = header("x-anon-id") or cookies.get("anon_id", "").strip()
+    sub = jwt_claims(values.get("VINTED_ACCESS_TOKEN_WEB")).get("sub")
+    if sub:
+        values["VINTED_USER_ID"] = str(sub)
+
+    if not values:
+        sys.exit("Could not find tokens in that cURL. Make sure it is a /api/v2 request.")
+    update_env(values)
+    print(f"Wrote {len(values)} value(s) to .env: {', '.join(sorted(values))}")
+    print("Verifying...")
+    cmd_whoami(None)
+
+
+# --------------------------------------------------------------------------- lookups
 def cmd_catalogs(a) -> None:
-    for cid, path in Resolver(_client()).search_catalogs(a.keyword):
+    for cid, path in Resolver(VintedClient()).search_catalogs(a.keyword):
         print(f"{cid}\t{path}")
 
 
 def cmd_brands(a) -> None:
     c = _client()
-    r = c.get(f"{c.base}/brands", params={"keyword": a.keyword}, timeout=30)
-    for b in r.json().get("brands", [])[: a.limit]:
-        print(f"{b.get('id')}\t{b.get('title')}\t({b.get('item_count')} items)")
+    for b in c.upload_brands(a.keyword, a.catalog)[: a.limit]:
+        print(f"{b.get('id')}\t{b.get('title')}\t({b.get('item_count', '?')} items)")
 
 
 def cmd_colors(_a) -> None:
-    c = _client()
-    r = c.get(f"{c.base}/colors", timeout=30)
-    for col in r.json().get("colors", []):
-        print(f"{col.get('id')}\t{col.get('title')}\t{col.get('code')}")
+    rv = Resolver(_client())
+    seen = set()
+    for name, cid in sorted(rv.colors().items(), key=lambda kv: kv[1]):
+        if cid not in seen:
+            seen.add(cid)
+            print(f"{cid}\t{name}")
 
 
 def cmd_sizes(a) -> None:
     c = _client()
+    if a.catalog:
+        for o in Resolver(c).size_options(a.catalog):
+            print(f"{o['id']}\t{o['title']}")
+        return
     r = c.get(f"{c.base}/size_groups", timeout=30)
     for g in r.json().get("size_groups", []):
         if a.group is None or g.get("id") == a.group:
@@ -84,28 +160,207 @@ def cmd_sizes(a) -> None:
                 break
 
 
+def cmd_attributes(a) -> None:
+    rv = Resolver(_client())
+    for code, options in rv.attributes(a.catalog).items():
+        print(f"# {code} ({len(options)} options)")
+        for o in options[: a.limit]:
+            print(f"  {o['id']}\t{o['title']}")
+    print("# package sizes")
+    for s in rv.c.package_sizes(a.catalog):
+        print(f"  {s.get('id')}\t{s.get('title')}\t{json.dumps({k: v for k, v in s.items() if k not in ('id', 'title')}, ensure_ascii=False)[:120]}")
+
+
 def cmd_conditions(_a) -> None:
-    print("6\tNew with tags / Nytt med prislapp")
+    print("6\tNew with tags / Ny med prislapp")
     print("1\tNew without tags / Ny utan prislapp")
     print("2\tVery good / Mycket bra")
     print("3\tGood / Bra")
     print("4\tSatisfactory / Tillfredsställande")
 
 
+# --------------------------------------------------------------------------- product flow
+def cmd_intake(a) -> None:
+    from . import products
+
+    copied = products.intake_chat(since_hours=a.hours)
+    if copied:
+        print(f"Copied {len(copied)} chat image(s) into inbox/:")
+        for f in copied:
+            print(f"  {f.name}")
+    files = products.inbox_files()
+    print(f"inbox/ has {len(files)} photo(s)")
+    for i, f in enumerate(files, 1):
+        print(f"  #{i}\t{f.name}")
+
+
+def cmd_sheet(a) -> None:
+    from . import products
+
+    files = [Path(f) for f in a.files] if a.files else products.inbox_files()
+    if not files:
+        sys.exit("no photos")
+    for s in products.inbox_sheets(files, PREVIEW, per_sheet=a.per_sheet):
+        print(s)
+
+
+def cmd_new(a) -> None:
+    from . import products
+
+    initial = None
+    if a.file or a.json:  # parse first so a typo never leaves a half-made product
+        initial = json.loads(Path(a.file).read_text(encoding="utf-8") if a.file else a.json)
+    files = []
+    inbox = products.inbox_files()
+    for f in a.photo:
+        p = Path(f)
+        if not p.exists() and f.lstrip("#").isdigit():  # "#3" = third photo in `vinted intake` order
+            p = inbox[int(f.lstrip("#")) - 1]
+        elif not p.exists() and (products.INBOX / f).exists():
+            p = products.INBOX / f
+        files.append(p)
+    roles = [r.strip() for r in a.roles.split(",")] if a.roles else None
+    poses = [r.strip() for r in a.poses.split(",")] if a.poses else None
+    product = products.new_product(files, a.slug, roles=roles, poses=poses, move_sources=not a.keep)
+    if initial:
+        products.update(product, initial)
+        products.save(product)
+    print(product["id"])
+
+
+def cmd_set(a) -> None:
+    from . import products
+
+    product = products.load(a.product)
+    changes = json.loads(Path(a.file).read_text(encoding="utf-8")) if a.file else json.loads(a.json)
+    products.update(product, changes)
+    products.save(product)
+    print(f"updated {product['id']}")
+
+
+def cmd_photos(a) -> None:
+    from . import products
+
+    for product in _refs(a.products):
+        products.process(product, force=a.force)
+        bad = [p for p in product["photos"] if p.get("role") in products.CUTOUT_ROLES and not p.get("cutout_ok")]
+        print(f"{product['id']}: {len(product['photos'])} photo(s), {len(product.get('details') or [])} close-up(s)"
+              + (f"; no cut-out for {[(Path(p['file']).name, (p.get('mask') or {}).get('reason')) for p in bad]}" if bad else ""))
+        print(f"  sheet: {products.folder(product) / 'qa' / 'sheet.jpg'}")
+
+
+def cmd_show(a) -> None:
+    from . import lister, products
+
+    p = products.load(a.product)
+    L = p["listing"]
+    print(f"{p['id']}  [{p['status']}{' *changed*' if p.get('dirty') else ''}]")
+    for k in ("title", "brand", "brand_id", "category", "catalog_id", "category_path", "size", "size_id", "condition",
+              "colors", "color_ids", "materials", "material_ids", "package_size_id", "price", "price_band"):
+        print(f"  {k:16} {L.get(k)}")
+    print("  photos:")
+    for s in products.resolve_slots(p):
+        print(f"    {'+' if s['included'] else '-'} {s['key']:28} {s['file']}{'  (AI backdrop)' if s['ai'] else ''}")
+    print("  description as posted:")
+    for line in lister.compose_description(p).splitlines():
+        print(f"    {line}")
+    if p.get("vinted"):
+        print(f"  vinted: {p['vinted']}")
+
+
+def cmd_list(_a) -> None:
+    from . import products
+
+    for p in products.all_products():
+        L = p["listing"]
+        price = f"{L.get('price')} kr" if L.get("price") else "-"
+        print(f"{p['id']:34} {p['status']:10} {price:>8}  {(L.get('title') or '')[:50]}")
+
+
 def cmd_price(a) -> None:
-    from .client import new_session_id
-    from .pricing import resolve_price
+    if len(a.refs) == 1 and Path(a.refs[0]).is_file():  # legacy: image-only price band
+        from .client import new_session_id
+        from .pricing import band_from_response, resolve_price
+
+        c = _client()
+        res = c.upload_photo(a.refs[0], new_session_id())
+        image_id = res.get("high_resolution", {}).get("id")
+        sug = c.pricing_suggestion(image_id)
+        band = band_from_response(sug)
+        if band:
+            print(f"band: {band['min']}–{band['max']} (mid {band['mid']}) {band['currency']}")
+            print(f"resolved price: {resolve_price(a.brand, sug)}")
+        return
+    from . import lister
 
     c = _client()
-    res = c.upload_photo(a.image, new_session_id())
-    image_id = res.get("high_resolution", {}).get("id")
-    ps = c.pricing_suggestion(image_id).get("price_suggestion", {})
-    if ps:
-        print(f"band: {ps['minimum']['amount']}–{ps['maximum']['amount']} "
-              f"(mid {ps['midpoint']['amount']}) {ps.get('currency','SEK')}")
-        print(f"resolved price: {resolve_price(a.brand, {'price_suggestion': ps})}")
+    for product in _refs(a.refs, ("review", "draft")):
+        try:
+            lister.price_product(product, client=c, force=a.force)
+        except VintedError as e:
+            print(f"{product['id']}: FAILED {e}")
+            continue
+        L = product["listing"]
+        b = L.get("price_band") or {}
+        print(f"{product['id']}: price {L.get('price')} kr (Vinted {b.get('min')}–{b.get('max')}, mid {b.get('mid')}); "
+              f"{len(L.get('similar_sold') or [])} similar sold")
 
 
+def cmd_upload(a) -> None:
+    from . import lister
+
+    c = _client()
+    for product in _refs(a.products, ("review",) if a.products == ["all"] else None):
+        try:
+            lister.upload_product(product, publish=a.publish, client=c)
+        except VintedError as e:
+            print(f"{product['id']}: FAILED {e}")
+            continue
+        V = product["vinted"]
+        print(f"{product['id']}: {product['status']} -> {V.get('url') or V.get('edit_url')} ({product['listing'].get('price')} kr)")
+
+
+def cmd_publish(a) -> None:
+    from . import lister, products
+
+    c = _client()
+    for ref in a.refs:
+        if ref.isdigit() and len(ref) > 4:  # a raw Vinted draft id
+            res = c.publish_draft(int(ref))
+            item = res.get("item") or res.get("draft") or {}
+            print(f"published {ref} -> https://{c.host}/items/{item.get('id') or ref}")
+            continue
+        for product in _refs([ref], ("draft", "review") if ref == "all" else None):
+            if ref == "all" and product["status"] != "draft":
+                continue
+            try:
+                lister.publish_product(product, client=c)
+            except VintedError as e:
+                print(f"{product['id']}: FAILED {e}")
+                continue
+            print(f"{product['id']}: published -> {product['vinted'].get('url')}")
+
+
+def cmd_drafts(_a) -> None:
+    c = _client()
+    for it in c.all_my_ads():
+        if it.get("is_draft"):
+            print(f"{it.get('id')}\t{_ad_price(it):.0f} kr\t{(it.get('title') or '')[:60]}")
+
+
+def cmd_delete_draft(a) -> None:
+    c = _client()
+    c.delete_draft(a.draft_id)
+    print(f"deleted draft {a.draft_id}")
+
+
+def cmd_studio(a) -> None:
+    from .studio import serve
+
+    serve(port=a.port, open_browser=a.open, allowed_hosts=a.allow_host)
+
+
+# --------------------------------------------------------------------------- legacy single draft
 def cmd_draft(a) -> None:
     c = _client()
     if a.json:
@@ -113,7 +368,7 @@ def cmd_draft(a) -> None:
     else:
         rv = Resolver(c)
         cat_id, cat_path = rv.catalog(a.category)
-        brand_id, brand_title = rv.brand(a.brand) if a.brand else (None, None)
+        brand_id, brand_title = rv.brand(a.brand, cat_id) if a.brand else (None, None)
         spec = {
             "files": a.photo,
             "title": a.title,
@@ -122,9 +377,9 @@ def cmd_draft(a) -> None:
             "brand_id": brand_id,
             "brand": brand_title or a.brand,
             "color_ids": [cid for cid in (rv.color_id(x) for x in a.color) if cid],
-            "size_id": rv.size_id(a.size) if a.size else None,
+            "size_id": rv.size_id(a.size, catalog_id=cat_id) if a.size else None,
             "condition_id": rv.condition_id(a.condition) if a.condition else 2,
-            "material_ids": rv.material_ids(a.material),
+            "material_ids": rv.material_ids(a.material, cat_id),
             "price": a.price,
             "package_size_id": a.package_size,
             "n": a.n,
@@ -146,85 +401,7 @@ def cmd_draft(a) -> None:
     print(result["edit_url"])
 
 
-def cmd_auth_status(_a) -> None:
-    cmd_whoami(_a)
-
-
-def _update_env(values: dict[str, str]) -> None:
-    lines = ENV_FILE.read_text(encoding="utf-8").splitlines() if ENV_FILE.exists() else []
-    seen = set()
-    out = []
-    for line in lines:
-        m = re.match(r"^(\w+)=", line)
-        if m and m.group(1) in values:
-            out.append(f"{m.group(1)}={values[m.group(1)]}")
-            seen.add(m.group(1))
-        else:
-            out.append(line)
-    for k, v in values.items():
-        if k not in seen:
-            out.append(f"{k}={v}")
-    ENV_FILE.write_text("\n".join(out) + "\n", encoding="utf-8")
-
-
-def _read_clipboard() -> str:
-    for cmd in (["pbpaste"], ["wl-paste"], ["xclip", "-selection", "clipboard", "-o"]):
-        try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
-            if out.returncode == 0 and out.stdout.strip():
-                return out.stdout
-        except (FileNotFoundError, subprocess.SubprocessError):
-            continue
-    return ""
-
-
-def cmd_auth_import(a) -> None:
-    raw = a.curl
-    if a.file:
-        raw = Path(a.file).read_text(encoding="utf-8")
-    if not raw.strip():
-        raw = _read_clipboard()
-        if raw.strip():
-            print("Read 'Copy as cURL' from your clipboard.")
-    if not raw.strip():
-        print("Paste the DevTools 'Copy as cURL' of a vinted.se /api/v2 request, then press Ctrl-D:")
-        raw = sys.stdin.read()
-
-    def header(name: str) -> str:
-        # handles -H 'name: v', -H "name: v", and Chrome's -H $'name: v'
-        m = re.search(rf"-H\s+\$?(['\"])\s*{name}:\s*(.*?)\1", raw, re.I | re.S)
-        return m.group(2).strip() if m else ""
-
-    cookie_blob = header("cookie")
-    if not cookie_blob:
-        m = re.search(r"(?:-b|--cookie)\s+\$?(['\"])(.*?)\1", raw, re.S)
-        cookie_blob = m.group(2) if m else ""
-    cookies = dict(re.findall(r"(\w[\w\-.]*)=([^;]+?)(?:;|$)", cookie_blob))
-
-    values = {}
-    for ck, env_key in [
-        ("access_token_web", "VINTED_ACCESS_TOKEN_WEB"),
-        ("refresh_token_web", "VINTED_REFRESH_TOKEN_WEB"),
-        ("_vinted_fr_session", "VINTED_COOKIE_VINTED_SESSION"),
-        ("datadome", "VINTED_COOKIE_DATADOME"),
-        ("anon_id", "VINTED_COOKIE_ANON_ID"),
-    ]:
-        if cookies.get(ck):
-            values[env_key] = cookies[ck].strip()
-    if header("x-csrf-token"):
-        values["VINTED_CSRF_TOKEN"] = header("x-csrf-token")
-    if header("x-anon-id") or cookies.get("anon_id"):
-        values["VINTED_ANON_ID"] = header("x-anon-id") or cookies.get("anon_id", "").strip()
-
-    if not values:
-        sys.exit("Could not find tokens in that cURL. Make sure it is a /api/v2 request.")
-    _update_env(values)
-    print(f"Wrote {len(values)} value(s) to .env: {', '.join(sorted(values))}")
-    print("Verifying...")
-    cmd_whoami(None)
-
-
-# --------------------------------------------------------------------------- parser
+# --------------------------------------------------------------------------- live ads
 def _ad_brand(it) -> str:
     b = it.get("brand_title") or it.get("brand")
     return (b.get("title") if isinstance(b, dict) else b) or ""
@@ -312,42 +489,93 @@ def cmd_edit(a) -> None:
         changes["catalog_id"] = cid
         print(f"category -> {cid} ({path})")
     if a.brand:
-        bid, bt = rv.brand(a.brand)
+        bid, bt = rv.brand(a.brand, changes.get("catalog_id"))
         changes["brand_id"] = bid
         changes["brand"] = bt or a.brand
     if a.size:
-        changes["size_id"] = rv.size_id(a.size)
+        changes["size_id"] = rv.size_id(a.size, catalog_id=changes.get("catalog_id"))
     if a.condition:
         changes["condition_id"] = rv.condition_id(a.condition)
     if a.color:
         changes["color_ids"] = [x for x in (rv.color_id(v) for v in a.color) if x]
     if a.material:
-        changes["material_ids"] = rv.material_ids(a.material)
+        changes["material_ids"] = rv.material_ids(a.material, changes.get("catalog_id"))
     if a.package_size is not None:
         changes["package_size_id"] = a.package_size
     if not changes:
         sys.exit("nothing to change; pass --title/--description/--price/--brand/...")
     c.update_item(iid, changes)
     print(f"OK updated {iid}: {', '.join(changes)}")
-    print(f"https://www.vinted.se/items/{iid}/edit")
+    print(f"https://{c.host}/items/{iid}/edit")
 
 
+# --------------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="vinted", description="Vinted draft-listing CLI")
+    p = argparse.ArgumentParser(prog="vinted", description="Vinted listing studio + CLI")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("whoami").set_defaults(func=cmd_whoami)
+    sub.add_parser("whoami", help="check the saved Vinted session").set_defaults(func=cmd_whoami)
+    sp = sub.add_parser("login", help="log in once in a browser window; saves the session to .env")
+    sp.add_argument("--domain", help="vinted.<domain> (default: VINTED_DOMAIN or se)")
+    sp.add_argument("--timeout", type=int, default=600)
+    sp.set_defaults(func=cmd_login)
 
+    # product flow
+    sp = sub.add_parser("intake", help="copy new VS Code chat images into inbox/ and list the inbox")
+    sp.add_argument("--hours", type=float, help="take chat images from the last N hours (default: since last intake)")
+    sp.set_defaults(func=cmd_intake)
+    sp = sub.add_parser("sheet", help="numbered contact sheets of inbox photos (for grouping)")
+    sp.add_argument("files", nargs="*"); sp.add_argument("--per-sheet", type=int, default=15)
+    sp.set_defaults(func=cmd_sheet)
+    sp = sub.add_parser("new", help="create a product from photos (moves them out of inbox/)")
+    sp.add_argument("--slug", required=True, help="short name, e.g. 'rab-dunjacka-m'")
+    sp.add_argument("--photo", action="append", required=True, help="file, inbox file name or N (number from `vinted intake`; repeatable, in order)")
+    sp.add_argument("--roles", help="comma list per photo: front,back,side,label,detail,other")
+    sp.add_argument("--poses", help="comma list per photo: flat (laid flat) or hanging")
+    sp.add_argument("--json", help="initial product.json fields, e.g. {\"listing\": {...}, \"defects\": [...]}")
+    sp.add_argument("--file", help="same as --json but read from a file (robust on Windows shells)")
+    sp.add_argument("--keep", action="store_true", help="copy instead of moving photos out of inbox/")
+    sp.set_defaults(func=cmd_new)
+    sp = sub.add_parser("set", help="merge JSON into a product (listing fields, details, defects...)")
+    sp.add_argument("product"); sp.add_argument("--json"); sp.add_argument("--file")
+    sp.set_defaults(func=cmd_set)
+    sp = sub.add_parser("photos", help="make the photo variants for products (or 'all')")
+    sp.add_argument("products", nargs="+"); sp.add_argument("--force", action="store_true")
+    sp.set_defaults(func=cmd_photos)
+    sp = sub.add_parser("show", help="show a product as it will be listed")
+    sp.add_argument("product"); sp.set_defaults(func=cmd_show)
+    sub.add_parser("list", help="list products and their status").set_defaults(func=cmd_list)
+    sp = sub.add_parser("price", help="Vinted's recommended price for products ('all'), or for one image file")
+    sp.add_argument("refs", nargs="+"); sp.add_argument("--brand"); sp.add_argument("--force", action="store_true")
+    sp.set_defaults(func=cmd_price)
+    sp = sub.add_parser("upload", help="create/update Vinted drafts for products ('all' = all in review)")
+    sp.add_argument("products", nargs="+"); sp.add_argument("--publish", action="store_true", help="publish right away")
+    sp.set_defaults(func=cmd_upload)
+    sp = sub.add_parser("publish", help="publish product drafts ('all' = every draft) or a Vinted draft id")
+    sp.add_argument("refs", nargs="+"); sp.set_defaults(func=cmd_publish)
+    sub.add_parser("drafts", help="list the drafts on your Vinted account").set_defaults(func=cmd_drafts)
+    sp = sub.add_parser("delete-draft", help="delete a draft on Vinted")
+    sp.add_argument("draft_id", type=int); sp.set_defaults(func=cmd_delete_draft)
+    sp = sub.add_parser("studio", help="local review page for products/")
+    sp.add_argument("--port", type=int, default=8765); sp.add_argument("--open", action="store_true")
+    sp.add_argument("--allow-host", action="append", default=[], help="extra Host header to accept (e.g. a dev tunnel)")
+    sp.set_defaults(func=cmd_studio)
+
+    # lookups
     sp = sub.add_parser("catalogs", help="search categories"); sp.add_argument("keyword"); sp.set_defaults(func=cmd_catalogs)
-    sp = sub.add_parser("brands", help="search brands"); sp.add_argument("keyword"); sp.add_argument("--limit", type=int, default=10); sp.set_defaults(func=cmd_brands)
+    sp = sub.add_parser("brands", help="search brands"); sp.add_argument("keyword"); sp.add_argument("--catalog", type=int)
+    sp.add_argument("--limit", type=int, default=10); sp.set_defaults(func=cmd_brands)
     sub.add_parser("colors", help="list colours").set_defaults(func=cmd_colors)
-    sp = sub.add_parser("sizes", help="list sizes"); sp.add_argument("--group", type=int, default=14, nargs="?"); sp.set_defaults(func=cmd_sizes)
+    sp = sub.add_parser("sizes", help="list sizes (per category with --catalog)")
+    sp.add_argument("--catalog", type=int); sp.add_argument("--group", type=int, default=None)
+    sp.set_defaults(func=cmd_sizes)
+    sp = sub.add_parser("attributes", help="what a category asks for (sizes, materials, package sizes)")
+    sp.add_argument("catalog", type=int); sp.add_argument("--limit", type=int, default=80)
+    sp.set_defaults(func=cmd_attributes)
     sub.add_parser("conditions", help="list condition ids").set_defaults(func=cmd_conditions)
 
-    sp = sub.add_parser("price", help="image-based price suggestion")
-    sp.add_argument("image"); sp.add_argument("--brand"); sp.set_defaults(func=cmd_price)
-
-    sp = sub.add_parser("draft", help="create a draft listing")
+    # legacy single draft from loose photos
+    sp = sub.add_parser("draft", help="create a draft directly from photos (no studio)")
     sp.add_argument("--photo", action="append", default=[], help="photo file (repeatable)")
     sp.add_argument("--title"); sp.add_argument("--description")
     sp.add_argument("--category", help="catalog id or keyword")
@@ -366,48 +594,48 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json", help="full JSON spec (overrides flags)")
     sp.set_defaults(func=cmd_draft)
 
+    # live ads
     sp = sub.add_parser("ads", help="list your account's ads (id, price, brand, title)")
     sp.add_argument("--brand", help="filter: brand substring")
     sp.add_argument("--price", type=float, help="filter: exact current price")
     sp.set_defaults(func=cmd_ads)
-
     sp = sub.add_parser("reprice", help="bulk-change price of matching ads")
     sp.add_argument("--brand", required=True, help="brand substring(s), comma-separated")
     sp.add_argument("--from", dest="from_price", type=float, required=True, help="current price to match")
     sp.add_argument("--to", dest="to_price", type=float, required=True, help="new price")
     sp.add_argument("--dry-run", action="store_true", help="show matches without changing")
     sp.set_defaults(func=cmd_reprice)
-
     sp = sub.add_parser("item", help="show an item's current data (by id or URL)")
-    sp.add_argument("ref", help="item id or vinted.se URL")
+    sp.add_argument("ref", help="item id or vinted URL")
     sp.set_defaults(func=cmd_item)
-
-    sp = sub.add_parser("edit", help="edit any field of an item (by id or URL)")
-    sp.add_argument("ref", help="item id or vinted.se URL")
-    sp.add_argument("--title")
-    sp.add_argument("--description")
-    sp.add_argument("--price", type=float)
-    sp.add_argument("--category")
-    sp.add_argument("--brand")
-    sp.add_argument("--size")
-    sp.add_argument("--condition")
-    sp.add_argument("--color", action="append", default=[])
-    sp.add_argument("--material", action="append", default=[])
+    sp = sub.add_parser("edit", help="edit any field of a live item (by id or URL)")
+    sp.add_argument("ref", help="item id or vinted URL")
+    sp.add_argument("--title"); sp.add_argument("--description"); sp.add_argument("--price", type=float)
+    sp.add_argument("--category"); sp.add_argument("--brand"); sp.add_argument("--size"); sp.add_argument("--condition")
+    sp.add_argument("--color", action="append", default=[]); sp.add_argument("--material", action="append", default=[])
     sp.add_argument("--package-size", type=int)
     sp.set_defaults(func=cmd_edit)
 
     ap = sub.add_parser("auth", help="auth helpers")
     asub = ap.add_subparsers(dest="auth_cmd", required=True)
-    asub.add_parser("status").set_defaults(func=cmd_auth_status)
-    ip = asub.add_parser("import", help="parse a DevTools 'Copy as cURL' into .env")
+    asub.add_parser("status").set_defaults(func=cmd_whoami)
+    ip = asub.add_parser("import", help="parse a DevTools 'Copy as cURL' into .env (alternative to `vinted login`)")
     ip.add_argument("--curl", default=""); ip.add_argument("--file")
     ip.set_defaults(func=cmd_auth_import)
     return p
 
 
 def main(argv=None) -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     args = build_parser().parse_args(argv)
-    args.func(args)
+    try:
+        args.func(args)
+    except VintedError as e:
+        sys.exit(f"Vinted error: {e}")
 
 
 if __name__ == "__main__":
