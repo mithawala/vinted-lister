@@ -69,3 +69,41 @@ def test_composite_keeps_garment_pixels_including_flaws():
     arr = np.asarray(img, np.float32) / 255
     x, y = (150 - 80) // 2, round(0.47 * 200 - 50)
     assert np.allclose(arr[y + 40 : y + 50, x + 30 : x + 40], [0.9, 0.85, 0.7], atol=1 / 255 + 1e-6)
+
+
+def _scene(hole_rgb, hole=(60, 150, 60, 100)):
+    rgb = np.zeros((200, 160, 3), np.float32)
+    rgb[:] = [0.95, 0.88, 0.78]  # warm wall
+    rgb[40:170, 30:130] = [0.08, 0.08, 0.1]  # dark garment
+    y0, y1, x0, x1 = hole
+    rgb[y0:y1, x0:x1] = hole_rgb
+    return rgb, _alpha(hole=hole)
+
+
+def test_large_print_the_model_dropped_is_filled_back_in():
+    rgb, a = _scene([0.8, 0.1, 0.1])  # big red print, model thought it was background
+    out, rep, _ = ph.clean_alpha(a, rgb=rgb)
+    assert out[80:130, 70:90].min() == 1.0
+    assert rep.gap_px == 0
+
+
+def test_wall_seen_through_a_gap_stays_transparent_even_when_small():
+    rgb, a = _scene([0.9, 0.83, 0.74], hole=(100, 106, 70, 76))  # wall in shade between arm and body
+    out, rep, _ = ph.clean_alpha(a, rgb=rgb)
+    assert out[101:105, 71:75].max() == 0.0
+    assert rep.gap_px == 36 and rep.filled_holes_px == 0
+
+
+def test_uncertain_model_means_garment_not_gap():
+    rgb, a = _scene([0.9, 0.83, 0.74], hole=(100, 106, 70, 76))
+    a[100:106, 70:76] = 0.3  # wall-coloured, but the model is unsure -> keep it
+    out, rep, _ = ph.clean_alpha(a, rgb=rgb)
+    assert out[100:106, 70:76].min() == 1.0
+
+
+def test_shared_white_balance_ignores_close_ups():
+    wall = ph.Correction(gains=[0.92, 1.0, 1.1], neutral_px_share=0.5)
+    label = ph.Correction(gains=[1.0, 1.0, 1.0], neutral_px_share=0.02)
+    g = ph.shared_gains([wall, label])
+    assert g[0] < 1 < g[2]
+    assert ph.shared_gains([label]) == [1.0, 1.0, 1.0]

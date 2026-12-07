@@ -20,9 +20,10 @@ publish.
    per garment, any order. A photo of the size/brand label and close-ups of any
    flaws help.
 2. Tell the agent, e.g. *"lägg upp dem som utkast"* / *"list these as drafts"*.
-3. Open the studio at <http://127.0.0.1:8765/>: pick a look per garment, check
-   title, price and text, then press **Spara som utkast på Vinted** or
-   **Publicera direkt**. Or just tell the agent to publish.
+3. Open the studio at <http://127.0.0.1:8765/> (works on a phone too): pick a
+   look per garment, check title, price, package size and text, then press
+   **Spara som utkast på Vinted** or **Publicera direkt** - or **Spara alla som
+   utkast** for the whole batch. Or just tell the agent to publish.
 
 The agent's full workflow lives in
 [.github/skills/vinted-lister/SKILL.md](.github/skills/vinted-lister/SKILL.md).
@@ -80,7 +81,9 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 
 `vinted login` opens a browser window with a separate profile; log in to Vinted
 as usual and it closes by itself. The session is saved to `.env` (gitignored)
-and refreshes automatically. Run it again if you ever get `401`/`403`.
+and refreshes automatically. Run it again if you ever get `401`/`403`. You can
+also log in from the studio (**Logga in på Vinted**): the login window runs on
+the PC and is streamed to the page, so it works from your phone.
 (Alternative: `vinted auth import` with a DevTools "Copy as cURL".)
 
 The first photo run downloads the cut-out model (~1 GB).
@@ -90,7 +93,7 @@ The first photo run downloads the cut-out model (~1 GB).
 The agent drives the CLI; you can use it by hand too:
 
 ```bash
-vinted intake                       # copy new Copilot Chat images into inbox/ and list it
+vinted intake [photos|folders]      # copy chat photos into inbox/ (default: new chat images) and list it
 vinted sheet                        # numbered contact sheets of the inbox (for grouping)
 vinted new --slug rab-dunjacka-m --photo IMG_1.HEIC --photo IMG_2.HEIC \
   --roles front,label --poses flat,flat --file rab.json
@@ -125,6 +128,12 @@ rounded to 10 kr. Set `VINTED_PRICE_STRATEGY=premium` (top of the band) or
 you set by hand are kept. Brand rules in `vinted/pricing.py` (`BRAND_PRICE`)
 apply to shirts only.
 
+Vinted gives no suggestion for brands it doesn't list. Then the band comes from
+active listings of that brand in the same category, and the studio says so.
+Such brands are sent as free text; Vinted often maps them to a hidden brand of
+its own, and that id is saved with the first draft so later pricing uses
+Vinted's recommendation.
+
 ### Settings
 
 In `.env`: `VINTED_DOMAIN` (default `se`), `VINTED_PRICE_STRATEGY`,
@@ -158,7 +167,10 @@ display cache for your `VINTED_DOMAIN`.
 
 - `.env`, photos, `products/`, `LISTINGS.md` and previews are gitignored.
 - The studio listens on 127.0.0.1 only, checks the `Host` header and needs a
-  per-start secret token for every change, so other web pages cannot drive it.
+  secret token for every change, so other web pages cannot drive it. The token
+  lives in your user profile (`%LOCALAPPDATA%\vinted-lister`, elsewhere
+  `~/.local/share/vinted-lister`), so an open page keeps working when the
+  studio restarts.
 - The login window uses its own browser profile and then hands the session to
   this tool; token refreshes are locked across processes so Vinted never sees a
   reused refresh token.

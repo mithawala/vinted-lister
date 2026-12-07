@@ -262,21 +262,6 @@ class VintedClient:
         )
         return self._json(r, "package_sizes").get("package_sizes") or []
 
-    def pricing_suggestion(
-        self, image_id: str, item_attributes: Optional[list] = None
-    ) -> dict[str, Any]:
-        """Legacy image-only price band (kept for `vinted price <image>`)."""
-        r = self.post(
-            f"{self.base}/item_upload/pricing_suggestions",
-            headers={"content-type": "application/json"},
-            json={
-                "image_metadata": {"image_id": image_id, "orientation": "0"},
-                "item_attributes": item_attributes or [],
-            },
-            timeout=30,
-        )
-        return self._json(r, "pricing_suggestion")
-
     def price_recommendation(
         self,
         category_id: int,
@@ -315,6 +300,14 @@ class VintedClient:
             headers={"content-type": "application/json"}, json=payload, timeout=30,
         )
         return self._json(r, "similar_sold").get("items") or []
+
+    def search_items(self, text: str, catalog_id: Optional[int] = None, per_page: int = 48) -> list[dict[str, Any]]:
+        """Active listings in the catalogue (what buyers see when they search)."""
+        params: dict[str, Any] = {"search_text": text, "page": 1, "per_page": per_page, "order": "relevance"}
+        if catalog_id:
+            params["attribute_ids[catalog]"] = int(catalog_id)
+        r = self.get(f"{self.edge}/svc-catalogue/items", params=params, timeout=30)
+        return self._json(r, "search_items").get("items") or []
 
     # ---- drafts / items -----------------------------------------------------
     def create_draft(self, draft: dict[str, Any], upload_session_id: str) -> dict[str, Any]:

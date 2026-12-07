@@ -54,9 +54,11 @@ def ensure_ids(product: dict[str, Any], rv: Resolver) -> list[str]:
     """Look up missing Vinted ids from the names in product.json (in place).
 
     Returns problems that block a listing (Swedish, shown in the studio).
+    Things worth knowing that don't block go to product["warnings"].
     """
     L = product["listing"]
     problems: list[str] = []
+    warnings: list[str] = []
     if not L.get("catalog_id") and L.get("category"):
         cid, path = rv.catalog(str(L["category"]), prefer=product.get("gender") or None)
         L["catalog_id"], L["category_path"] = cid, (None if path == "?" else path)
@@ -71,7 +73,7 @@ def ensure_ids(product: dict[str, Any], rv: Resolver) -> list[str]:
         if bid:
             L["brand_id"], L["brand"] = bid, title or L["brand"]
         else:
-            problems.append(f"märket {L['brand']!r} hittades inte på Vinted")
+            warnings.append(f"Märket {L['brand']} finns inte i Vinteds märkeslista – det skickas som fritext.")
     if cid and L.get("size") and not L.get("size_id"):
         sid = rv.size_id(str(L["size"]), catalog_id=cid)
         if sid:
@@ -81,13 +83,14 @@ def ensure_ids(product: dict[str, Any], rv: Resolver) -> list[str]:
     if L.get("colors") and not L.get("color_ids"):
         L["color_ids"] = [x for x in (rv.color_id(c) for c in L["colors"]) if x][:2]
         if not L["color_ids"]:
-            problems.append("färgen kunde inte matchas")
+            warnings.append(f"Färgen {', '.join(L['colors'])} fanns inte hos Vinted – välj färg på Vinted.")
     if cid and L.get("materials") and not L.get("material_ids"):
         L["material_ids"] = rv.material_ids(L["materials"], cid)
     if cid and not L.get("package_size_id"):
-        L["package_size_id"] = rv.package_size_id(cid)
+        L["package_size_id"] = rv.package_size_id(cid, L.get("package_size"))
     if not (L.get("title") or "").strip():
         problems.append("titel saknas")
+    product["warnings"] = warnings
     return problems
 
 
@@ -112,9 +115,41 @@ def _amount(v: Any) -> Optional[float]:
         return None
 
 
+def market_band(c: VintedClient, L: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Price band from comparable active listings, when Vinted has no suggestion.
+
+    Searches the brand within the item's category and only counts listings
+    that name the brand (search hits carry no brand field, but their
+    accessibility label reads "<title>, varumärke: <brand>, ...").
+    """
+    brand = (L.get("brand") or "").strip()
+    cid = L.get("catalog_id")
+    if not brand or not cid:
+        return None
+    try:
+        items = c.search_items(brand, cid, per_page=96)
+    except VintedError:
+        return None
+    want = brand.lower()
+
+    def names_brand(it: dict[str, Any]) -> bool:
+        label = (it.get("item_box") or {}).get("accessibility_label") or ""
+        return want in f"{it.get('title') or ''} {label}".lower()
+
+    prices = [p for p in (_amount(it.get("price")) for it in items if names_brand(it)) if p]
+    band = pricing.band_from_prices(prices, c.currency) if len(prices) >= 4 else None
+    if band:
+        band["query"] = brand
+    return band
+
+
 def price_product(product: dict[str, Any], client: Optional[VintedClient] = None,
                   force: bool = False) -> dict[str, Any]:
-    """Ask Vinted for its recommended price (as the upload form does) and set the price."""
+    """Ask Vinted for its recommended price (as the upload form does) and set the price.
+
+    Brands Vinted doesn't know get no suggestion; then the band comes from
+    comparable active listings instead (marked with source "active").
+    """
     c = client or VintedClient()
     rv = Resolver(c)
     problems = ensure_ids(product, rv)
@@ -131,10 +166,14 @@ def price_product(product: dict[str, Any], client: Optional[VintedClient] = None
     resp, body = c.price_recommendation(L["catalog_id"], L.get("brand_id"), products.condition_id(product),
                                         [hr] if hr else [])
     L["price_band"] = pricing.band_from_response(resp)
-    try:
-        sold = c.similar_sold(body, resp.get("price_range") or {}, sid)
-    except VintedError:
-        sold = []
+    sold: list[dict[str, Any]] = []
+    if L["price_band"]:
+        try:
+            sold = c.similar_sold(body, resp.get("price_range") or {}, sid)
+        except VintedError:
+            sold = []
+    else:
+        L["price_band"] = market_band(c, L)
     L["similar_sold"] = [
         {"title": it.get("title"), "price": _amount(it.get("price")),
          "condition": (it.get("item_box") or {}).get("second_line"), "url": it.get("url")}
@@ -142,7 +181,10 @@ def price_product(product: dict[str, Any], client: Optional[VintedClient] = None
     ]
     if force or not product.get("price_locked") or not L.get("price"):
         rule = pricing.rule_price(L.get("brand"), L.get("category_path") or "")
-        L["price"] = rule if rule is not None else pricing.pick_price(L["price_band"])
+        new = rule if rule is not None else pricing.pick_price(L["price_band"])
+        if new != L.get("price") and product.get("status") == "draft":
+            product["dirty"] = True  # the draft on Vinted still has the old price
+        L["price"] = new
     products.save(product)
     return product
 
@@ -209,6 +251,10 @@ def upload_product(product: dict[str, Any], publish: bool = False,
     did = item.get("id") or V.get("draft_id")
     if not did:
         raise VintedError(f"Vinted svarade utan id: {str(res)[:200]}")
+    if not L.get("brand_id") and item.get("brand_id"):
+        # Vinted maps free-text brands to (hidden) brands of its own; keep the id for updates and pricing.
+        L["brand_id"] = item["brand_id"]
+        product["warnings"] = [w for w in product.get("warnings") or [] if not w.startswith("Märket ")]
     V.update(draft_id=did, edit_url=f"https://{c.host}/items/{did}/edit", photos=len(photo_ids), ai_photo=ai,
              drafted_at=products.now_iso())
     product["status"] = "draft"
@@ -280,12 +326,11 @@ def create_listing(
     if price is None:
         suggestion = None
         if first_image_id:
-            try:
-                suggestion, _ = client.price_recommendation(
-                    spec["catalog_id"], spec.get("brand_id"), spec.get("condition_id"), [first_image_id])
-            except VintedError:
-                suggestion = client.pricing_suggestion(first_image_id)
-        price = resolve_price(spec.get("brand"), suggestion) or 0
+            suggestion, _ = client.price_recommendation(
+                spec["catalog_id"], spec.get("brand_id"), spec.get("condition_id"), [first_image_id])
+        price = resolve_price(spec.get("brand"), suggestion)
+        if not price:
+            raise VintedError("Vinted gave no price suggestion for this item; pass --price")
 
     draft = build_draft(
         temp_uuid=sid,

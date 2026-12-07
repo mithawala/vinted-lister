@@ -34,6 +34,7 @@ CHAT_MARKER = INBOX / ".chat-intake.json"
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
 ROLES = ("front", "back", "side", "label", "detail", "other")
+ROLE_ORDER = {"front": 0, "back": 1, "side": 2, "other": 3, "label": 4, "detail": 5}
 CUTOUT_ROLES = {"front", "back", "side", "other"}
 FLAT_STYLES = ["studio", "studio-grey", "studio-warm", "oak", "linen", "concrete"]
 HANGING_STYLES = ["studio", "studio-grey", "studio-warm", "wall"]
@@ -153,6 +154,7 @@ def _listing_defaults() -> dict[str, Any]:
         "materials": [],
         "material_ids": [],
         "package_size_id": None,
+        "package_size": None,  # small / medium / large / heavy (see PACKAGE_SIZES)
         "is_unisex": False,
         "price": None,
         "price_band": None,
@@ -223,7 +225,10 @@ _ID_FIELDS = {
     "size": "size_id",
     "colors": "color_ids",
     "materials": "material_ids",
+    "package_size": "package_size_id",
 }
+PACKAGE_SIZES = {"small": "Liten (max 0,5 kg)", "medium": "Mellan (max 1 kg)", "large": "Stor (max 2 kg)",
+                 "heavy": "Tung (max 5 kg)"}
 
 
 def update(product: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
@@ -264,24 +269,41 @@ def condition_id(product: dict[str, Any]) -> int:
 
 # --------------------------------------------------------------------------- photos
 def process(product: dict[str, Any], force: bool = False, model: str = ph.DEFAULT_MODEL) -> dict[str, Any]:
-    """Make every variant, close-up and QA sheet for one product."""
+    """Make every variant, close-up and QA sheet for one product.
+
+    All photos of a garment share one white balance (same room, same lamp), so
+    the front, back and label shots match. The segmentation matte is cached in
+    cache/, so re-runs (other layout, other light) are quick.
+    """
     d = folder(product)
+    jobs = []
     for p in product["photos"]:
         stem = Path(p["file"]).stem
-        out = d / "variants" / stem
         role = p.get("role", "other")
-        cutout = role in CUTOUT_ROLES
-        styles = HANGING_STYLES if p.get("pose") == "hanging" else FLAT_STYLES
-        report = out / "report.json"
-        if not force and report.exists() and report.stat().st_mtime >= (d / p["file"]).stat().st_mtime:
+        jobs.append({
+            "p": p, "stem": stem, "src": d / p["file"], "out": d / "variants" / stem,
+            "cutout": role in CUTOUT_ROLES, "hanging": p.get("pose") == "hanging",
+            "styles": HANGING_STYLES if p.get("pose") == "hanging" else FLAT_STYLES,
+            "cache": d / "cache" / f"{stem}.alpha.png",
+        })
+    corrections = [ph.analyze_photo(j["src"], j["cutout"], j["hanging"], model, j["cache"]) for j in jobs]
+    gains = ph.shared_gains(corrections)
+    product["white_balance"] = gains
+    for j in jobs:
+        report = j["out"] / "report.json"
+        if not force and report.exists() and report.stat().st_mtime >= j["src"].stat().st_mtime:
             res = json.loads(report.read_text(encoding="utf-8"))
-            if (not cutout or set(styles) <= set(res.get("styles", {})) or not res.get("mask", {}).get("cutout_ok")):
-                _store_photo_result(p, res, cutout)
+            same_light = (res.get("correction") or {}).get("gains") == gains
+            complete = not j["cutout"] or set(j["styles"]) <= set(res.get("styles", {})) \
+                or not res.get("mask", {}).get("cutout_ok")
+            if same_light and complete:
+                _store_photo_result(j["p"], res, j["cutout"])
                 continue
-        if out.exists():
-            shutil.rmtree(out)
-        ph.process_photo(d / p["file"], out, styles=styles, cutout=cutout, model=model, qa_dir=d / "qa")
-        _store_photo_result(p, json.loads((out / "report.json").read_text(encoding="utf-8")), cutout)
+        if j["out"].exists():
+            shutil.rmtree(j["out"])
+        ph.process_photo(j["src"], j["out"], styles=j["styles"], cutout=j["cutout"], model=model, qa_dir=d / "qa",
+                         hanging=j["hanging"], gains=gains, alpha_cache=j["cache"])
+        _store_photo_result(j["p"], json.loads(report.read_text(encoding="utf-8")), j["cutout"])
     make_details(product)
     make_sheet(product)
     save(product)
@@ -293,7 +315,7 @@ def _store_photo_result(p: dict[str, Any], res: dict[str, Any], cutout: bool = T
     p["variants"] = sorted(res.get("styles", {})) if cutout else []
     p["cutout_ok"] = bool(p["variants"])
     p["mask"] = {
-        k: mask.get(k) for k in ("coverage", "filled_holes_pct", "removed_specks_px", "cut_edges", "reason")
+        k: mask.get(k) for k in ("coverage", "filled_holes_pct", "gap_px", "removed_specks_px", "cut_edges", "reason")
     }
 
 
@@ -364,6 +386,15 @@ def resolve_slots(product: dict[str, Any], style: Optional[str] = None) -> list[
         slots.append({**first_whole, "key": f"unedited:{first_whole['key'].split(':', 1)[1]}",
                       "file": first_whole["original"], "kind": "original", "style": ph.ORIGINAL, "ai": False})
 
+    # default order: the garment first (front, back...), then label, close-ups, unedited copy
+    def default_rank(s: dict[str, Any]) -> int:
+        if s["key"].startswith("unedited:"):
+            return 9
+        if s["kind"] == "detail":
+            return 8
+        return ROLE_ORDER.get(s["role"], 5)
+
+    slots = [s for _, s in sorted(enumerate(slots), key=lambda t: (default_rank(t[1]), t[0]))]
     order = product.get("order") or []
     rank = {k: i for i, k in enumerate(order)}
     indexed = sorted(enumerate(slots), key=lambda t: rank.get(t[1]["key"], len(order) + t[0]))
@@ -412,8 +443,71 @@ def chat_image_dirs() -> list[Path]:
     return out
 
 
+_UPLOAD_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-")  # Pocket Pilot upload names
+
+
+def _clean_name(name: str) -> str:
+    return _UPLOAD_PREFIX.sub("", name)
+
+
+def _known_photos() -> set[tuple[str, int]]:
+    """(name, size) of photos already in inbox/ or used by a product - never taken in twice."""
+    known: set[tuple[str, int]] = set()
+    dirs = [INBOX] + [d / "source" for d in product_dirs()]
+    for d in dirs:
+        if d.is_dir():
+            for f in d.iterdir():
+                if f.is_file():
+                    known.add((f.name.lower(), f.stat().st_size))
+    return known
+
+
+def intake_files(paths: Iterable[str | Path]) -> list[Path]:
+    """Copy photos (or folders of photos) into inbox/ under their original names.
+
+    Photos already in inbox/ or used by a product (same name and size) are skipped.
+    """
+    INBOX.mkdir(exist_ok=True)
+    known = _known_photos()
+    copied: list[Path] = []
+    for p in paths:
+        p = Path(p)
+        files = sorted(f for f in p.iterdir() if f.suffix.lower() in IMAGE_EXTS) if p.is_dir() else [p]
+        for f in files:
+            if not f.is_file() or f.suffix.lower() not in IMAGE_EXTS:
+                continue
+            name = _clean_name(f.name)
+            key = (name.lower(), f.stat().st_size)
+            if key in known:
+                continue
+            dst = INBOX / name
+            n = 2
+            while dst.exists():
+                dst = INBOX / f"{Path(name).stem}-{n}{Path(name).suffix}"
+                n += 1
+            shutil.copy2(f, dst)
+            known.add(key)
+            copied.append(dst)
+    return copied
+
+
+def pocket_pilot_dirs() -> list[Path]:
+    """Pocket Pilot saves phone uploads in <workspace>/.pocket-pilot/uploads."""
+    cands = [Path.cwd(), ROOT, ROOT.parent]
+    out: list[Path] = []
+    for c in cands:
+        d = c / ".pocket-pilot" / "uploads"
+        if d.is_dir() and d.resolve() not in [o.resolve() for o in out]:
+            out.append(d)
+    return out
+
+
 def intake_chat(since_hours: Optional[float] = None) -> list[Path]:
-    """Copy new chat images into inbox/ (since the last intake, or the last N hours)."""
+    """Copy new chat images (VS Code chat, Pocket Pilot uploads) into inbox/.
+
+    Takes images newer than the last intake (or the last N hours; default 3 h
+    the first time). Prefer `intake_files` with the exact attachment paths.
+    """
     INBOX.mkdir(exist_ok=True)
     marker = {}
     if CHAT_MARKER.exists():
@@ -424,23 +518,14 @@ def intake_chat(since_hours: Optional[float] = None) -> list[Path]:
     if since_hours is not None:
         since = time.time() - since_hours * 3600
     else:
-        since = float(marker.get("last_mtime") or time.time() - 12 * 3600)
+        since = float(marker.get("last_mtime") or time.time() - 3 * 3600)
     found = sorted(
-        (f for d in chat_image_dirs() for f in d.iterdir() if f.suffix.lower() in IMAGE_EXTS),
+        (f for d in chat_image_dirs() + pocket_pilot_dirs() for f in d.iterdir()
+         if f.is_file() and f.suffix.lower() in IMAGE_EXTS and f.stat().st_mtime > since),
         key=lambda f: f.stat().st_mtime,
     )
-    copied: list[Path] = []
-    newest = since
-    for f in found:
-        mt = f.stat().st_mtime
-        if mt <= since:
-            continue
-        stamp = datetime.fromtimestamp(mt).strftime("%Y%m%d-%H%M%S")
-        dst = INBOX / f"chat-{stamp}-{f.stem[-6:]}{f.suffix.lower()}"
-        if not dst.exists():
-            shutil.copy2(f, dst)
-            copied.append(dst)
-        newest = max(newest, mt)
+    copied = intake_files(found)
+    newest = max([since] + [f.stat().st_mtime for f in found])
     _write_json(CHAT_MARKER, {"last_mtime": newest, "updated": now_iso()})
     return copied
 

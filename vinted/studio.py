@@ -2,8 +2,9 @@
 create drafts and publish. Binds to 127.0.0.1 only.
 
 Security: the Host header must be the local address (blocks DNS rebinding) and
-every change needs a per-start secret token that only the served page knows
-(blocks cross-site requests from other web pages).
+every change needs a secret token that only the served page knows (blocks
+cross-site requests from other web pages). The token is kept in the per-user
+app folder so an open page keeps working when the studio restarts.
 """
 
 from __future__ import annotations
@@ -22,38 +23,87 @@ from typing import Any, Optional
 from . import photos as ph
 from . import products
 from .client import VintedError
+from .config import app_dir
 
 WEB = Path(__file__).resolve().parent / "web"
 _ACTION_LOCK = threading.Lock()  # one Vinted action at a time
-_LOGIN: dict[str, Any] = {"running": False, "error": None}
+_LOCKS: dict[str, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+_LOGIN: dict[str, Any] = {"session": None, "error": None}
 _LOGIN_LOCK = threading.Lock()
+_PRICING = {"running": False}
+
+
+def product_lock(pid: str) -> threading.Lock:
+    """Edits wait while a Vinted action runs on the same product (no lost updates)."""
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(pid, threading.Lock())
 
 
 def auth_state() -> dict[str, Any]:
     from .client import VintedClient
 
-    return {"logged_in": VintedClient().logged_in, "login_running": _LOGIN["running"], "login_error": _LOGIN["error"]}
+    s = _LOGIN["session"]
+    running = bool(s and s.status in ("starting", "waiting"))
+    return {
+        "logged_in": VintedClient().logged_in,
+        "login_running": running,
+        "login_error": _LOGIN["error"],
+        "focus_password": bool(running and s.focus_password),
+        "pricing": _PRICING["running"],
+    }
 
 
-def start_login() -> bool:
-    """Open the one-time Vinted login window (see auth.py) from the studio."""
+def start_login(viewport: tuple[int, int]) -> bool:
+    """Open the Vinted login window and stream it to the studio page (see auth.py)."""
+    from .auth import LoginSession
+
     with _LOGIN_LOCK:
-        if _LOGIN["running"]:
+        s = _LOGIN["session"]
+        if s and s.status in ("starting", "waiting"):
             return False
-        _LOGIN.update(running=True, error=None)
+        s = LoginSession(remote=True, viewport=viewport)
+        _LOGIN.update(session=s, error=None)
 
     def run() -> None:
-        from .auth import login
-
         try:
-            login(timeout_s=900)
+            s.run(timeout_s=900)
         except Exception as e:  # noqa: BLE001 - shown in the studio banner
-            _LOGIN["error"] = str(e)
-        finally:
-            _LOGIN["running"] = False
+            if s.status != "cancelled":
+                _LOGIN["error"] = str(e)
+            return
+        price_missing()
 
     threading.Thread(target=run, daemon=True).start()
     return True
+
+
+def price_missing() -> None:
+    """In the background: Vinted's recommended price for every product still without one."""
+    from . import lister
+
+    if _PRICING["running"]:
+        return
+    _PRICING["running"] = True
+
+    def run() -> None:
+        try:
+            for p in products.all_products():
+                if p.get("status") != "review" or p["listing"].get("price"):
+                    continue
+                with product_lock(p["id"]), _ACTION_LOCK:
+                    p = products.load(p["id"])
+                    try:
+                        p.pop("error", None)
+                        lister.price_product(p)
+                    except Exception as e:  # noqa: BLE001 - shown on the product card
+                        p = products.load(p["id"])
+                        p["error"] = f"Kunde inte hämta pris: {e}"
+                        products.save(p)
+        finally:
+            _PRICING["running"] = False
+
+    threading.Thread(target=run, daemon=True).start()
 
 _LISTING_FIELDS: dict[str, tuple[type, ...]] = {
     "title": (str,),
@@ -62,6 +112,7 @@ _LISTING_FIELDS: dict[str, tuple[type, ...]] = {
     "condition": (str,),
     "size": (str,),
     "brand": (str,),
+    "package_size": (str,),
 }
 
 
@@ -101,6 +152,7 @@ def view(product: dict[str, Any]) -> dict[str, Any]:
         "listing": product.get("listing", {}),
         "defects": product.get("defects") or [],
         "notes": product.get("notes") or "",
+        "warnings": product.get("warnings") or [],
         "style": style,
         "styles": previews,
         "slots": [
@@ -122,6 +174,7 @@ def state() -> dict[str, Any]:
         "settings": products.settings(),
         "styles": style_list(),
         "conditions": [{"key": k, "label": v[1]} for k, v in products.CONDITIONS.items()],
+        "packages": [{"key": k, "label": v} for k, v in products.PACKAGE_SIZES.items()],
         "products": [view(p) for p in items],
         "auth": auth,
         "rev": str(hash(rev)),
@@ -139,6 +192,8 @@ def apply_edit(product: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
             if v <= 0 or v > 100000:
                 raise ValueError("ogiltigt pris")
             v = round(float(v))
+        if k == "package_size" and v not in products.PACKAGE_SIZES:
+            raise ValueError("okänd paketstorlek")
         clean[k] = v
     if clean:
         changes["listing"] = clean
@@ -160,12 +215,30 @@ def apply_edit(product: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
     return product
 
 
+def persistent_token() -> str:
+    """The studio's secret, reused across restarts (a fresh one if the file is missing)."""
+    path = app_dir() / "studio-token"
+    try:
+        tok = path.read_text(encoding="utf-8").strip()
+        if len(tok) >= 32:
+            return tok
+    except OSError:
+        pass
+    tok = secrets.token_urlsafe(24)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(tok, encoding="utf-8")
+    except OSError:
+        pass
+    return tok
+
+
 class StudioServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port: int, allowed_hosts: Optional[list[str]] = None) -> None:
+    def __init__(self, port: int, allowed_hosts: Optional[list[str]] = None, token: Optional[str] = None) -> None:
         super().__init__(("127.0.0.1", port), Handler)
-        self.token = secrets.token_urlsafe(24)
+        self.token = token or secrets.token_urlsafe(24)
         p = self.server_address[1]
         self.allowed_hosts = {f"127.0.0.1:{p}", f"localhost:{p}", *(allowed_hosts or [])}
 
@@ -237,6 +310,19 @@ class Handler(BaseHTTPRequestHandler):
                                    "connect-src 'self'; frame-ancestors 'none'"})
             if path == "/api/state":
                 return self._json(200, state())
+            if path == "/api/auth":
+                return self._json(200, auth_state())
+            if path == "/api/login/frame":
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                if not secrets.compare_digest((q.get("t") or [""])[0], self.server.token):
+                    return self._error(403, "missing or wrong token")
+                s = _LOGIN["session"]
+                if s is None:
+                    return self._error(404, "no login running")
+                s.want_frame()
+                if not s.frame:
+                    return self._send(503, b"", "text/plain", {"Retry-After": "1", "Cache-Control": "no-store"})
+                return self._send(200, s.frame, "image/jpeg", {"Cache-Control": "no-store"})
             if parts and parts[0] in ("media", "thumb"):
                 f = self._product_file(parts[1:])
                 if f is None:
@@ -273,8 +359,15 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("okänd stil")
                 return self._json(200, {"settings": products.save_settings(allowed)})
             if len(parts) == 3 and parts[:2] == ["api", "products"]:
-                product = products.load(parts[2])
-                return self._json(200, view(apply_edit(product, body)))
+                pid = products.load(parts[2])["id"]
+                lock = product_lock(pid)
+                if not lock.acquire(timeout=120):
+                    return self._error(409, "en Vinted-åtgärd pågår för plagget - försök igen")
+                try:
+                    product = products.load(pid)
+                    return self._json(200, view(apply_edit(product, body)))
+                finally:
+                    lock.release()
             return self._error(404, "not found")
         except (ValueError, FileNotFoundError) as e:
             return self._error(400, str(e))
@@ -282,44 +375,88 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             return self._error(500, str(e))
 
+    def _login_post(self, action: str) -> None:
+        try:
+            body = self._body()
+        except ValueError as e:
+            return self._error(400, str(e))
+        if action == "start":
+            vp = body.get("viewport") or [400, 760]
+            try:
+                w, h = int(vp[0]), int(vp[1])
+            except (TypeError, ValueError, IndexError):
+                w, h = 400, 760
+            started = start_login((max(320, min(w, 600)), max(480, min(h, 1000))))
+            return self._json(200, {"started": started, "auth": auth_state()})
+        s = _LOGIN["session"]
+        if s is None or s.status not in ("starting", "waiting"):
+            return self._error(409, "ingen inloggning pågår")
+        if action == "cancel":
+            s.cancel()
+            return self._json(200, {"ok": True})
+        kind = body.get("type")
+        if kind not in ("click", "drag", "type", "key", "scroll", "back"):
+            return self._error(400, "unknown input")
+        try:
+            for k in ("x", "y", "x1", "y1", "x2", "y2", "dy"):
+                if k in body:
+                    body[k] = float(body[k])
+        except (TypeError, ValueError):
+            return self._error(400, "bad coordinates")
+        s.send({k: body[k] for k in ("type", "x", "y", "x1", "y1", "x2", "y2", "dy", "text", "key") if k in body})
+        return self._json(200, {"ok": True})
+
     def do_POST(self) -> None:  # noqa: N802
         if not self._guard():
             return
         parts = [urllib.parse.unquote(p) for p in urllib.parse.urlparse(self.path).path.split("/") if p]
         if parts == ["api", "login"]:
-            return self._json(200, {"started": start_login(), "auth": auth_state()})
+            return self._login_post("start")
+        if len(parts) == 3 and parts[:2] == ["api", "login"] and parts[2] in ("input", "cancel"):
+            return self._login_post(parts[2])
+        if parts == ["api", "price-missing"]:
+            price_missing()
+            return self._json(200, {"auth": auth_state()})
         if not (len(parts) == 4 and parts[:2] == ["api", "products"] and parts[3] in ("draft", "publish", "price")):
             return self._error(404, "not found")
         from . import lister
 
         try:
-            product = products.load(parts[2])
+            pid = products.load(parts[2])["id"]
         except FileNotFoundError as e:
             return self._error(404, str(e))
-        if not _ACTION_LOCK.acquire(timeout=1):
-            return self._error(409, "en annan Vinted-åtgärd pågår - vänta lite")
+        lock = product_lock(pid)
+        if not lock.acquire(timeout=1):
+            return self._error(409, "en Vinted-åtgärd pågår redan för plagget")
         try:
-            product.pop("error", None)
-            if parts[3] == "price":
-                lister.price_product(product, force=not product.get("price_locked"))
-            elif parts[3] == "draft":
-                lister.upload_product(product)
-            else:
-                lister.publish_product(product)
-            return self._json(200, view(products.load(product["id"])))
-        except VintedError as e:
-            product["error"] = str(e)
-            products.save(product)
-            return self._error(502, str(e))
-        except Exception as e:  # noqa: BLE001
-            traceback.print_exc()
-            return self._error(500, str(e))
+            if not _ACTION_LOCK.acquire(timeout=180):
+                return self._error(409, "en annan Vinted-åtgärd pågår - försök igen om en stund")
+            try:
+                product = products.load(pid)
+                product.pop("error", None)
+                if parts[3] == "price":
+                    lister.price_product(product, force=not product.get("price_locked"))
+                elif parts[3] == "draft":
+                    lister.upload_product(product)
+                else:
+                    lister.publish_product(product)
+                return self._json(200, view(products.load(pid)))
+            except (VintedError, FileNotFoundError) as e:
+                product = products.load(pid)
+                product["error"] = str(e)
+                products.save(product)
+                return self._error(502, str(e))
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                return self._error(500, str(e))
+            finally:
+                _ACTION_LOCK.release()
         finally:
-            _ACTION_LOCK.release()
+            lock.release()
 
 
 def serve(port: int = 8765, open_browser: bool = False, allowed_hosts: Optional[list[str]] = None) -> None:
-    srv = StudioServer(port, allowed_hosts)
+    srv = StudioServer(port, allowed_hosts, token=persistent_token())
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
     print(f"Vinted Studio: {url}  (Ctrl+C to stop)", flush=True)
     if open_browser:

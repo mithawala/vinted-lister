@@ -58,9 +58,13 @@ The first `vinted photos` run downloads the cut-out model (~1 GB, BiRefNet).
 ## Step by step
 
 ### 1. Collect the photos
-- Photos pasted into VS Code chat land in VS Code's chat-image folder:
-  `vinted intake` copies new ones into `inbox/` and lists the inbox.
+- Photos shared in chat: pass their paths to `vinted intake <file|folder> ...`
+  (copies them into `inbox/` under their original names, skips duplicates).
+  Without paths it picks up new images from VS Code's chat-image folder and
+  phone uploads in `.pocket-pilot/uploads/`.
 - Photos dropped straight into `inbox/` need no step (HEIC/JPG/PNG all fine).
+- When the owner says how many photos each garment has ("tre bilder per jacka,
+  fyra på den sista"), group by that order and check it against the sheet.
 
 ### 2. Group photos per garment
 `vinted sheet` writes numbered contact sheets to `.preview/inbox-N.jpg`
@@ -75,7 +79,10 @@ label or ask once for the whole batch), size (label; letter or EU), colour(s),
 material (care label only), condition (rules above), every visible flaw with a
 box `[x0, y0, x1, y1]` as fractions of that photo for a close-up, the role of
 each photo (`front`, `back`, `side`, `label`, `detail`, `other`) and its pose
-(`flat` if laid flat, `hanging` if on a hanger/door - enables the wall backdrop).
+(`flat` if laid flat, `hanging` if on a hanger/hook - framed with the hanger at
+the top, wall backdrop available), and the package size: `small` (t-shirts,
+shirts, thin tops), `medium` (knits, light/hybrid jackets, softshells) or
+`large` (coats, winter and long puffer jackets). The buyer pays the shipping.
 
 Category: `vinted catalogs <keyword>` (works offline from the bundled cache);
 pick the exact path, e.g. `2536 Herr > Kläder > Kappor & jackor > Jackor > Dunjackor`
@@ -103,7 +110,7 @@ without camera metadata go to `originals/NN-<source-name>.jpg` (see
     "title": "Rab dunjacka marinblå strl M",
     "description": "Varm dunjacka från Rab ...\n\nSkick: Bra – noppor på vänster ärmmudd (se närbild).",
     "brand": "Rab", "catalog_id": 2536, "size": "M", "condition": "good",
-    "colors": ["Marinblå"], "materials": ["Dun", "Polyester"],
+    "colors": ["Marinblå"], "materials": ["Dun", "Polyester"], "package_size": "large",
     "measurements": {"width_cm": 58, "length_cm": 70}
   },
   "defects": ["Noppor på vänster ärmmudd"],
@@ -131,13 +138,25 @@ Vinted for its recommended price band (min/mid/max) and similar sold items.
 The price follows `VINTED_PRICE_STRATEGY` (default `recommended` = middle of
 the band, rounded to 10 kr). Prices the owner set by hand are kept.
 
+Brands missing from Vinted's brand search get no suggestion. Then the band
+comes from active listings of that brand in the same category (shown as such in
+the studio) and the brand is sent as free text. Many store brands exist on
+Vinted as hidden brands: once the first draft is saved, Vinted's brand id is
+stored on the product, so `vinted price <id> --force` then gives Vinted's own
+recommendation (the draft is marked changed; `vinted upload <id>` updates it).
+
 ### 7. Let the owner review
 Make sure the studio runs (`vinted studio`, default http://127.0.0.1:8765/,
-keep it running in the background) and give the owner the link. Per garment
-they can pick a style (studio colours or AI backdrops), reorder/drop photos,
-compare any photo with the original, edit title/price/condition/description,
-and press **Spara som utkast på Vinted** or **Publicera direkt**. Everything
-autosaves to `product.json`. If the owner wants to skip review, go to step 8.
+keep it running in the background) and give the owner the link - always the
+`127.0.0.1` URL; the owner's own tunnel makes it reachable from the phone. Per
+garment they can pick a style (studio colours or AI backdrops), reorder/drop
+photos, compare any photo with the original, edit title/price/condition/package
+size/description, and press **Spara som utkast på Vinted** or **Publicera
+direkt**; the top bar has **Spara alla N som utkast** and **Publicera alla
+utkast**. Everything autosaves to `product.json`. If the session is missing,
+the owner logs in from the studio itself (the login window on the PC is
+streamed to the page, so it works from the phone). If the owner wants to skip
+review, go to step 8.
 
 ### 8. Drafts / publish
 - `vinted upload all` - drafts for every product still in review.
@@ -159,7 +178,7 @@ Vinted app, where they can publish them too.
 
 ```
 vinted login | whoami                     session
-vinted intake [--hours N]                 chat images -> inbox/, list inbox
+vinted intake [files|folders] [--hours N] chat photos -> inbox/, list inbox
 vinted sheet [files]                      numbered contact sheets -> .preview/
 vinted new --slug S --photo F ... [--roles ..] [--poses ..] [--file J]
 vinted set <id> --file J                  merge JSON into product.json

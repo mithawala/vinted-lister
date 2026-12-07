@@ -13,6 +13,12 @@ ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = ROOT / ".env"
 
 
+def app_dir() -> Path:
+    """Per-user folder outside the repo (login browser profile, studio token)."""
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
+    return Path(base) / "vinted-lister"
+
+
 def load_env(path: Path | None = None) -> dict[str, str]:
     env: dict[str, str] = {}
     p = path or ENV_FILE

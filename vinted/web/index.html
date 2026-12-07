@@ -30,6 +30,21 @@ main{max-width:1180px;margin:0 auto;padding:14px}
 .auth[hidden]{display:none}
 .auth span{flex:1 1 240px}
 .auth small{flex-basis:100%;color:var(--red)}
+.bulk{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:10px 14px;margin-bottom:14px}
+.bulk[hidden]{display:none}
+.login{position:fixed;inset:0;z-index:25;background:#1d1d1b;color:#fff;display:flex;flex-direction:column;align-items:center;padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
+.login[hidden]{display:none}
+.login-bar{width:100%;max-width:520px;display:flex;align-items:center;gap:8px;padding:2px 2px 8px}
+.login-bar b{flex:1}
+.login-bar small{color:#bbb}
+.login button{background:rgba(255,255,255,.14);border:0;color:#fff;border-radius:10px;padding:8px 12px}
+.login-stage{flex:1;min-height:0;width:100%;display:flex;align-items:flex-start;justify-content:center}
+.login-stage img{max-width:100%;max-height:100%;border-radius:8px;background:#fff;touch-action:none;user-select:none;-webkit-user-select:none;cursor:pointer}
+.login-row{width:100%;max-width:520px;display:flex;gap:6px;margin-top:8px}
+.login-row input{flex:1;min-width:0;border:0;border-radius:10px;padding:10px 12px;font-size:16px;color:var(--ink)}
+.login-row button{flex:0 0 auto}
+.login-row.keys button{flex:1 1 0;padding:8px 4px}
+.login .hint{color:#bbb;max-width:520px;text-align:center}
 .empty{text-align:center;color:var(--muted);padding:60px 10px}
 .card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);margin-bottom:18px;overflow:hidden}
 .card-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
@@ -108,9 +123,17 @@ details.sold{font-size:13px;margin-bottom:12px}details.sold ul{margin:6px 0 0;pa
 </div></header>
 <main>
   <div class="auth" id="auth" hidden></div>
+  <div class="bulk" id="bulk" hidden></div>
   <section class="settings" id="settings" hidden></section>
   <div id="list"></div>
 </main>
+<div class="login" id="login" hidden>
+  <div class="login-bar"><b>Logga in på Vinted</b><small id="login-state">Startar…</small><button id="login-cancel">Avbryt</button></div>
+  <div class="login-stage"><img id="login-frame" alt="Vinteds inloggningssida" draggable="false"></div>
+  <div class="login-row"><input id="login-text" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" placeholder="Tryck på ett fält i bilden, skriv här"><button id="login-send">Skicka</button></div>
+  <div class="login-row keys"><button data-key="Enter">Enter</button><button data-key="Backspace">⌫ Radera</button><button data-key="Tab">Tab</button><button data-scroll="-350">▲</button><button data-scroll="350">▼</button><button data-back>Bakåt</button></div>
+  <p class="hint">Bilden är Vinteds riktiga sida, öppen på datorn. Tryck i den för att klicka, dra för att skjuta reglage. Det du skriver skickas till fältet du tryckt på och sparas inte här.</p>
+</div>
 <div class="lightbox" id="lightbox" hidden>
   <div class="lb-bar"><button id="lb-prev" aria-label="Föregående">◀</button><div class="cap" id="lb-cap"></div>
     <button id="lb-compare">Jämför med original</button><button id="lb-next" aria-label="Nästa">▶</button><button id="lb-close">Stäng</button></div>
@@ -153,6 +176,7 @@ function render() {
   $("#list").innerHTML = items.length ? items.map(card).join("") :
     `<p class="empty">${S.products.length ? "Inget här just nu." : "Inga plagg ännu – lägg bilder i <b>inbox</b> och be Copilot att köra."}</p>`;
   renderAuth();
+  renderBulk();
   renderSettings();
 }
 
@@ -161,9 +185,42 @@ function renderAuth() {
   if (A.logged_in) { el.hidden = true; return; }
   el.hidden = false;
   el.innerHTML = A.login_running
-    ? `<span>Ett inloggningsfönster för Vinted är öppet på datorn – logga in där som vanligt. Den här sidan märker själv när du är inne.</span>`
-    : `<span>Inte inloggad på Vinted – behövs för pris, utkast och publicering. Du loggar in en gång i ett eget fönster.</span>
+    ? `<span>Inloggningen pågår.</span><button class="btn primary" data-login-open>Fortsätt logga in</button>`
+    : `<span>Inte inloggad på Vinted – behövs för pris, utkast och publicering. Du loggar in en gång, direkt här (funkar från mobilen).</span>
        <button class="btn primary" data-login>Logga in på Vinted</button>${A.login_error ? `<small>Förra försöket: ${esc(A.login_error)}</small>` : ""}`;
+}
+
+let bulkRunning = false;
+function renderBulk() {
+  const A = S.auth || {}, el = $("#bulk");
+  const review = S.products.filter((p) => p.status === "review");
+  const drafts = S.products.filter((p) => p.status === "draft");
+  if (!A.logged_in || (!review.length && !drafts.length)) { el.hidden = true; return; }
+  el.hidden = false;
+  const missing = review.filter((p) => !p.listing.price).length;
+  const info = bulkRunning ? "Arbetar…" : A.pricing ? `Hämtar Vinteds pris (${missing} kvar)…`
+    : review.length ? `${review.length} plagg att granska` : `${drafts.length} utkast på Vinted`;
+  el.innerHTML = `<span>${info}</span><span>` +
+    (review.length ? `<button class="btn primary" data-bulk="draft" ${bulkRunning ? "disabled" : ""}>Spara alla ${review.length} som utkast</button> ` : "") +
+    (drafts.length ? `<button class="btn" data-bulk="publish" ${bulkRunning ? "disabled" : ""}>Publicera alla ${drafts.length} utkast</button>` : "") + `</span>`;
+}
+
+async function runBulk(action) {
+  const list = S.products.filter((p) => p.status === (action === "draft" ? "review" : "draft"));
+  if (!list.length) return;
+  if (action === "publish" && !confirm(`Publicera ${list.length} annonser på Vinted nu? De blir synliga för alla direkt.`)) return;
+  bulkRunning = true; renderBulk();
+  let ok = 0;
+  for (const [i, p] of list.entries()) {
+    toast(`${action === "draft" ? "Sparar utkast" : "Publicerar"} ${i + 1}/${list.length}: ${p.listing.title || p.id}`);
+    busy.add(p.id);
+    try { replaceCard(await api("POST", `/api/products/${encodeURIComponent(p.id)}/${action}`)); ok++; }
+    catch (e) { toast(`${p.listing.title || p.id}: ${e.message}`); await new Promise((r) => setTimeout(r, 2500)); }
+    busy.delete(p.id);
+  }
+  bulkRunning = false;
+  await load(true);
+  toast(`${ok} av ${list.length} ${action === "draft" ? "sparade som utkast" : "publicerade"} ✓`);
 }
 
 function card(p) {
@@ -185,12 +242,17 @@ function card(p) {
       <button data-move="1" ${i === p.slots.length - 1 ? "disabled" : ""} aria-label="Flytta höger">▶</button></div></li>`;
   }).join("");
   const band = L.price_band;
-  const bandHtml = band ? `<div class="band">Vinted rekommenderar <b>${kr(band.min)}–${kr(band.max)}</b> (mitt ${kr(band.mid)})
+  const bandText = band && band.source === "active"
+    ? `Vinted har inget prisförslag för märket. ${band.count} liknande annonser ute nu kostar oftast <b>${kr(band.min)}–${kr(band.max)}</b> (mitten ${kr(band.mid)})`
+    : band ? `Vinted rekommenderar <b>${kr(band.min)}–${kr(band.max)}</b> (mitt ${kr(band.mid)})` : "";
+  const bandHtml = band ? `<div class="band">${bandText}
       <div class="quick"><button data-price="${band.min}">Snabb: ${kr(band.min)}</button><button data-price="${band.mid}">Rek: ${kr(band.mid)}</button><button data-price="${band.max}">Hög: ${kr(band.max)}</button></div></div>`
     : `<div class="band">Inget prisförslag hämtat än. <div class="quick"><button data-action="price">Hämta Vinteds pris</button></div></div>`;
   const sold = (L.similar_sold || []).filter((x) => x.title);
   const soldHtml = sold.length ? `<details class="sold"><summary>Liknande sålda på Vinted (${sold.length})</summary><ul>${sold.map((x) => `<li>${esc(x.title)} – ${kr(x.price)}${x.condition ? " · " + esc(x.condition) : ""}</li>`).join("")}</ul></details>` : "";
   const conds = S.conditions.map((c) => `<option value="${c.key}" ${c.key === L.condition ? "selected" : ""}>${esc(c.label)}</option>`).join("");
+  const pkg = L.package_size || "medium";
+  const pkgs = (S.packages || []).map((c) => `<option value="${c.key}" ${c.key === pkg ? "selected" : ""}>${esc(c.label)}</option>`).join("");
   const facts = [["Märke", L.brand], ["Storlek", L.size], ["Kategori", L.category_path || L.category], ["Färg", (L.colors || []).join(", ")], ["Material", (L.materials || []).join(", ")]]
     .filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
   const V = p.vinted || {};
@@ -219,12 +281,14 @@ function card(p) {
       <section class="fields">
         ${p.defects.length ? `<div class="defects"><strong>Synliga defekter (nämns i texten och syns på bilderna)</strong><ul>${p.defects.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div>` : ""}
         ${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ""}
+        ${(p.warnings || []).map((w) => `<p class="notes">⚠ ${esc(w)}</p>`).join("")}
         <div class="field"><label for="t-${esc(p.id)}">Titel <span class="count" data-count="title">${(L.title || "").length}/100</span></label>
           <input id="t-${esc(p.id)}" data-field="title" maxlength="100" value="${esc(L.title)}" ${ro}></div>
         <div class="row">
           <div class="field"><label for="p-${esc(p.id)}">Pris (kr)</label><input id="p-${esc(p.id)}" data-field="price" type="number" inputmode="numeric" min="1" step="1" value="${L.price ?? ""}" ${ro}></div>
           <div class="field"><label for="c-${esc(p.id)}">Skick</label><select id="c-${esc(p.id)}" data-field="condition" ${ro}>${conds}</select></div>
         </div>
+        <div class="field"><label for="k-${esc(p.id)}">Paketstorlek (köparen betalar frakten)</label><select id="k-${esc(p.id)}" data-field="package_size" ${ro}>${pkgs}</select></div>
         ${p.status === "published" ? "" : bandHtml}
         <dl class="facts">${facts}</dl>
         <div class="field"><label for="d-${esc(p.id)}">Beskrivning <span class="count" data-count="description">${(L.description || "").length}</span></label>
@@ -279,12 +343,9 @@ document.addEventListener("click", async (ev) => {
   if (!t) return;
   if (t.dataset.tab) { tab = t.dataset.tab; localStorage.setItem("vs-tab", tab); render(); return; }
   if (t.id === "settings-btn") { const s = $("#settings"); s.hidden = !s.hidden; t.setAttribute("aria-expanded", String(!s.hidden)); return; }
-  if (t.hasAttribute("data-login")) {
-    t.disabled = true;
-    try { const r = await api("POST", "/api/login"); S.auth = r.auth; renderAuth(); toast("Inloggningsfönstret öppnas på datorn…"); }
-    catch (e) { t.disabled = false; toast(e.message); }
-    return;
-  }
+  if (t.hasAttribute("data-login")) { t.disabled = true; startLogin().catch((e) => { t.disabled = false; toast(e.message); }); return; }
+  if (t.hasAttribute("data-login-open")) { openLogin(); return; }
+  if (t.dataset.bulk) { runBulk(t.dataset.bulk); return; }
   const cardEl = t.closest(".card"); if (!cardEl) return;
   const id = cardEl.dataset.id, p = byId(id);
   if (t.dataset.open !== undefined) { openLightbox(p, Number(t.dataset.open)); return; }
@@ -338,11 +399,11 @@ document.addEventListener("input", (ev) => {
     let v = el.value;
     if (field === "price") { v = v === "" ? null : Math.round(Number(v)); if (v !== null && !(v > 0)) return; }
     patch(id, {listing: {[field]: v}}, true);
-  }, field === "condition" ? 0 : 700);
+  }, (field === "condition" || field === "package_size") ? 0 : 700);
 });
 document.addEventListener("change", (ev) => {
   const el = ev.target;
-  if (el.dataset.field === "condition" || (el.dataset.setting !== undefined && (el.type === "checkbox" || el.tagName === "SELECT")))
+  if (el.dataset.field === "condition" || el.dataset.field === "package_size" || (el.dataset.setting !== undefined && (el.type === "checkbox" || el.tagName === "SELECT")))
     el.dispatchEvent(new Event("input", {bubbles: true}));
 });
 
@@ -372,13 +433,82 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "ArrowRight") $("#lb-next").click();
 });
 
-// ---- live refresh: new products appear while the page is open
+// ---- remote login: the PC's login window, streamed here (works from the phone)
+const LG = {open: false, frameTimer: null, authTimer: null, down: null};
+function loginViewport() {
+  const w = Math.max(320, Math.min(520, window.innerWidth - 16));
+  const h = Math.max(480, Math.min(900, window.innerHeight - 230));
+  return [Math.round(w), Math.round(h)];
+}
+async function startLogin() {
+  const r = await api("POST", "/api/login", {viewport: loginViewport()});
+  S.auth = r.auth; renderAuth(); openLogin();
+}
+function openLogin() {
+  LG.open = true; $("#login").hidden = false; $("#login-state").textContent = "Startar Vinted…";
+  nextFrame(); pollLogin();
+}
+function closeLogin() {
+  LG.open = false; $("#login").hidden = true;
+  clearTimeout(LG.frameTimer); clearTimeout(LG.authTimer);
+}
+function nextFrame() {
+  if (!LG.open) return;
+  const img = $("#login-frame");
+  img.onload = () => { $("#login-state").textContent = "Vinted"; LG.frameTimer = setTimeout(nextFrame, 300); };
+  img.onerror = () => { LG.frameTimer = setTimeout(nextFrame, 900); };
+  img.src = `/api/login/frame?t=${encodeURIComponent(TOKEN)}&n=${Date.now()}`;
+}
+async function pollLogin() {
+  if (!LG.open) return;
+  try {
+    const A = await api("GET", "/api/auth");
+    S.auth = A;
+    $("#login-text").type = A.focus_password ? "password" : "text";
+    if (A.logged_in) { closeLogin(); toast("Inloggad på Vinted ✓ – hämtar priser…"); await load(true); return; }
+    if (!A.login_running) {
+      closeLogin(); renderAuth();
+      if (A.login_error) toast(`Inloggningen avbröts: ${A.login_error}`);
+      return;
+    }
+  } catch (e) { /* keep trying */ }
+  LG.authTimer = setTimeout(pollLogin, 1500);
+}
+async function loginInput(body) {
+  try { await api("POST", "/api/login/input", body); } catch (e) { toast(e.message); }
+  clearTimeout(LG.frameTimer); setTimeout(nextFrame, 250);
+}
+function framePoint(ev) {
+  const r = $("#login-frame").getBoundingClientRect();
+  return {x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height, px: ev.clientX, py: ev.clientY};
+}
+$("#login-frame").addEventListener("pointerdown", (ev) => { ev.preventDefault(); LG.down = framePoint(ev); });
+$("#login-frame").addEventListener("pointerup", (ev) => {
+  ev.preventDefault();
+  const a = LG.down, b = framePoint(ev); LG.down = null;
+  if (!a) return;
+  if (Math.hypot(b.px - a.px, b.py - a.py) < 10) loginInput({type: "click", x: b.x, y: b.y});
+  else loginInput({type: "drag", x1: a.x, y1: a.y, x2: b.x, y2: b.y});
+});
+function sendLoginText() {
+  const el = $("#login-text"); const v = el.value;
+  if (!v) return;
+  el.value = ""; loginInput({type: "type", text: v});
+}
+$("#login-send").onclick = sendLoginText;
+$("#login-text").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sendLoginText(); } });
+document.querySelectorAll("#login [data-key]").forEach((b) => b.onclick = () => loginInput({type: "key", key: b.dataset.key}));
+document.querySelectorAll("#login [data-scroll]").forEach((b) => b.onclick = () => loginInput({type: "scroll", dy: Number(b.dataset.scroll)}));
+$("#login [data-back]").onclick = () => loginInput({type: "back"});
+$("#login-cancel").onclick = async () => { try { await api("POST", "/api/login/cancel", {}); } catch (e) {} closeLogin(); await load(true); };
+
+// ---- live refresh: new products and prices appear while the page is open
 setInterval(() => {
   const a = document.activeElement;
-  if (document.hidden || busy.size || !$("#lightbox").hidden || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) return;
+  if (document.hidden || busy.size || bulkRunning || LG.open || !$("#lightbox").hidden || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) return;
   load(false).catch(() => {});
-}, 8000);
-load(true).catch((e) => toast(e.message));
+}, 4000);
+load(true).then(() => { if (S.auth && S.auth.login_running) openLogin(); }).catch((e) => toast(e.message));
 </script>
 </body>
 </html>

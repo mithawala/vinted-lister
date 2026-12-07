@@ -72,6 +72,22 @@ def band_from_response(resp: Optional[dict[str, Any]]) -> Optional[dict[str, Any
     return {"min": lo, "mid": mid, "max": hi, "currency": currency or "SEK"}
 
 
+def band_from_prices(prices: list[float], currency: str = "SEK") -> Optional[dict[str, Any]]:
+    """A price band from comparable active listings (quartiles), for items Vinted has no suggestion for."""
+    vals = sorted(float(p) for p in prices if p)
+    if len(vals) < 3:
+        return None
+
+    def q(f: float) -> float:
+        i = (len(vals) - 1) * f
+        lo = int(i)
+        hi = min(lo + 1, len(vals) - 1)
+        return vals[lo] + (vals[hi] - vals[lo]) * (i - lo)
+
+    return {"min": round(q(0.25)), "mid": round(q(0.5)), "max": round(q(0.75)), "currency": currency,
+            "source": "active", "count": len(vals)}
+
+
 def round_price(value: float, step: Optional[int] = None) -> int:
     step = step or round_step()
     return max(step, int(round(value / step)) * step)

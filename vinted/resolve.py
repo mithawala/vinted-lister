@@ -35,6 +35,10 @@ MATERIAL_ALIASES = {
     "acrylic": "akryl", "elastane": "elastan", "faux leather": "konstläder", "feathers": "fjädrar",
 }
 
+#: package_size names -> Vinted package codes (Liten <=0.5 kg, Mellan <=1 kg, Stor <=2 kg, <=5 kg)
+PACKAGE_CODES = {"small": "SMALL", "medium": "MEDIUM", "large": "LARGE", "heavy": "HEAVY_SMALL",
+                 "liten": "SMALL", "mellan": "MEDIUM", "stor": "LARGE", "tung": "HEAVY_SMALL"}
+
 
 def _as_int(v) -> Optional[int]:
     try:
@@ -223,18 +227,23 @@ class Resolver:
         return out
 
     # ----- package size ----------------------------------------------------
-    def package_size_id(self, catalog_id: int) -> Optional[int]:
+    def package_size_id(self, catalog_id: int, size: Optional[str] = None) -> Optional[int]:
+        """Package size id for a category: ``size`` = small / medium / large / heavy (default medium).
+
+        Vinted does not say which one fits a garment, so the caller picks it
+        (t-shirts small, knits and light jackets medium, coats and winter jackets large).
+        """
         try:
             sizes = self.c.package_sizes(catalog_id)
         except Exception:  # noqa: BLE001
             return None
         if not sizes:
             return None
-        for flag in ("is_recommended", "recommended", "is_default", "default", "selected"):
-            for s in sizes:
-                if s.get(flag):
-                    return s.get("id")
-        return sizes[0].get("id")
+        want = PACKAGE_CODES.get(str(size or "medium").lower(), str(size or "MEDIUM").upper())
+        for s in sizes:
+            if str(s.get("code", "")).upper() == want:
+                return s.get("id")
+        return sizes[min(1, len(sizes) - 1)].get("id")
 
     # ----- brand -----------------------------------------------------------
     def brand(self, value: str, catalog_id: Optional[int] = None) -> tuple[Optional[int], Optional[str]]:

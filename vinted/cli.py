@@ -183,15 +183,15 @@ def cmd_conditions(_a) -> None:
 def cmd_intake(a) -> None:
     from . import products
 
-    copied = products.intake_chat(since_hours=a.hours)
+    copied = products.intake_files(a.files) if a.files else products.intake_chat(since_hours=a.hours)
     if copied:
-        print(f"Copied {len(copied)} chat image(s) into inbox/:")
+        print(f"Copied {len(copied)} photo(s) into inbox/:")
         for f in copied:
             print(f"  {f.name}")
     files = products.inbox_files()
     print(f"inbox/ has {len(files)} photo(s)")
     for i, f in enumerate(files, 1):
-        print(f"  #{i}\t{f.name}")
+        print(f"  {i}\t{f.name}")
 
 
 def cmd_sheet(a) -> None:
@@ -278,31 +278,19 @@ def cmd_list(_a) -> None:
 
 
 def cmd_price(a) -> None:
-    if len(a.refs) == 1 and Path(a.refs[0]).is_file():  # legacy: image-only price band
-        from .client import new_session_id
-        from .pricing import band_from_response, resolve_price
-
-        c = _client()
-        res = c.upload_photo(a.refs[0], new_session_id())
-        image_id = res.get("high_resolution", {}).get("id")
-        sug = c.pricing_suggestion(image_id)
-        band = band_from_response(sug)
-        if band:
-            print(f"band: {band['min']}–{band['max']} (mid {band['mid']}) {band['currency']}")
-            print(f"resolved price: {resolve_price(a.brand, sug)}")
-        return
     from . import lister
 
     c = _client()
     for product in _refs(a.refs, ("review", "draft")):
         try:
             lister.price_product(product, client=c, force=a.force)
-        except VintedError as e:
+        except (VintedError, FileNotFoundError) as e:
             print(f"{product['id']}: FAILED {e}")
             continue
         L = product["listing"]
         b = L.get("price_band") or {}
-        print(f"{product['id']}: price {L.get('price')} kr (Vinted {b.get('min')}–{b.get('max')}, mid {b.get('mid')}); "
+        src = "active listings" if b.get("source") == "active" else "Vinted"
+        print(f"{product['id']}: price {L.get('price')} kr ({src} {b.get('min')}–{b.get('max')}, mid {b.get('mid')}); "
               f"{len(L.get('similar_sold') or [])} similar sold")
 
 
@@ -521,8 +509,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_login)
 
     # product flow
-    sp = sub.add_parser("intake", help="copy new VS Code chat images into inbox/ and list the inbox")
-    sp.add_argument("--hours", type=float, help="take chat images from the last N hours (default: since last intake)")
+    sp = sub.add_parser("intake", help="copy chat photos into inbox/ (given files/folders, or new chat images) and list it")
+    sp.add_argument("files", nargs="*", help="photo files or folders (e.g. the chat attachments' paths)")
+    sp.add_argument("--hours", type=float, help="without files: chat images from the last N hours (default: since last intake)")
     sp.set_defaults(func=cmd_intake)
     sp = sub.add_parser("sheet", help="numbered contact sheets of inbox photos (for grouping)")
     sp.add_argument("files", nargs="*"); sp.add_argument("--per-sheet", type=int, default=15)
@@ -545,8 +534,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("show", help="show a product as it will be listed")
     sp.add_argument("product"); sp.set_defaults(func=cmd_show)
     sub.add_parser("list", help="list products and their status").set_defaults(func=cmd_list)
-    sp = sub.add_parser("price", help="Vinted's recommended price for products ('all'), or for one image file")
-    sp.add_argument("refs", nargs="+"); sp.add_argument("--brand"); sp.add_argument("--force", action="store_true")
+    sp = sub.add_parser("price", help="Vinted's recommended price for products (ids or 'all')")
+    sp.add_argument("refs", nargs="+"); sp.add_argument("--force", action="store_true")
     sp.set_defaults(func=cmd_price)
     sp = sub.add_parser("upload", help="create/update Vinted drafts for products ('all' = all in review)")
     sp.add_argument("products", nargs="+"); sp.add_argument("--publish", action="store_true", help="publish right away")

@@ -104,3 +104,56 @@ def test_studio_rejects_changes_without_token(server):
 def test_studio_blocks_foreign_host_and_path_traversal(server):
     assert _call(server, "GET", "/api/state", {"Host": "evil.example"}) == 403
     assert _call(server, "GET", "/media/01-jacka/%2e%2e/secret.txt") == 404
+
+
+def test_market_band_only_counts_listings_naming_the_brand():
+    from vinted.lister import market_band
+
+    class Fake:
+        currency = "SEK"
+
+        def search_items(self, text, catalog_id=None, per_page=48):
+            coats = [{"title": f"Savvy Citizen rock {i}", "price": {"amount": str(p)}} for i, p in enumerate((150, 200, 250))]
+            coats.append({"title": "Ullkappa", "price": {"amount": "300"},
+                          "item_box": {"accessibility_label": "Ullkappa, varumärke: Savvy Citizen, skick: Bra"}})
+            skirts = [{"title": "Kort rock (kjol)", "price": {"amount": "20"}}] * 10
+            return coats + skirts
+
+    band = market_band(Fake(), {"brand": "Savvy Citizen", "catalog_id": 2533})
+    assert band["source"] == "active" and band["count"] == 4 and band["min"] >= 150
+
+
+def test_remote_login_endpoints(server, monkeypatch):
+    import vinted.auth
+
+    events = []
+
+    class FakeLogin:
+        def __init__(self, remote=False, viewport=(400, 760), domain=None):
+            self.status, self.frame, self.focus_password = "waiting", b"\xff\xd8jpeg", False
+            self.stop = threading.Event()
+
+        def want_frame(self):
+            pass
+
+        def send(self, ev):
+            events.append(ev)
+
+        def cancel(self):
+            self.stop.set()
+
+        def run(self, timeout_s=600):
+            self.stop.wait(5)
+            self.status = "cancelled"
+            raise vinted.auth.LoginCancelled("cancelled")
+
+    monkeypatch.setattr(vinted.auth, "LoginSession", FakeLogin)
+    ok = {"Content-Type": "application/json", "X-Studio-Token": server.token}
+    assert _call(server, "POST", "/api/login", {"Content-Type": "application/json"}) == 403
+    assert _call(server, "POST", "/api/login", ok, json.dumps({"viewport": [390, 600]}).encode()) == 200
+    assert _call(server, "POST", "/api/login/input", ok, json.dumps({"type": "click", "x": 0.5, "y": 0.25}).encode()) == 200
+    assert events == [{"type": "click", "x": 0.5, "y": 0.25}]
+    assert _call(server, "POST", "/api/login/input", ok, json.dumps({"type": "eval", "js": "x"}).encode()) == 400
+    assert _call(server, "GET", f"/api/login/frame?t={server.token}") == 200
+    assert _call(server, "GET", "/api/login/frame?t=wrong") == 403
+    assert _call(server, "POST", "/api/login/cancel", ok) == 200
