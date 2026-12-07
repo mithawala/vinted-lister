@@ -238,6 +238,7 @@ def state() -> dict[str, Any]:
         "looks": looks(items),
         "conditions": [{"key": k, "label": v[1]} for k, v in products.CONDITIONS.items()],
         "packages": [{"key": k, "label": v} for k, v in products.PACKAGE_SIZES.items()],
+        "max_photos": products.MAX_PHOTOS,
         "products": [view(p) for p in items],
         "auth": auth,
         "rev": str(hash(rev)),
@@ -271,9 +272,15 @@ def apply_edit(product: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
             if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
                 raise ValueError(f"{key} must be a list of keys")
             changes[key] = v
-    if product.get("status") == "published" and changes:
+    pick = body.get("pick")
+    if pick is not None and not (isinstance(pick, dict) and all(
+            isinstance(pick.get(k), list) and all(isinstance(x, str) for x in pick[k]) for k in ("on", "off"))):
+        raise ValueError("pick must be {on: [keys], off: [keys]}")
+    if product.get("status") == "published" and (changes or pick is not None):
         raise ValueError("annonsen är redan publicerad - ändra den på Vinted")
     products.update(product, changes)
+    if pick is not None:  # after a style change in the same request, so it applies to that style's photos
+        products.choose_photos(product, pick["on"], pick["off"])
     products.save(product)
     return product
 

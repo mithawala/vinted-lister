@@ -383,10 +383,11 @@ def add_ai_photo(product: dict[str, Any], role: str, scene: str, src: str | Path
 def resolve_slots(product: dict[str, Any], style: Optional[str] = None) -> list[dict[str, Any]]:
     """The listing's photo list for a style, honouring the user's order and exclusions.
 
-    Guarantees at least one unedited photo of the whole garment is included.
+    One unedited photo of the whole garment is in by default; the owner may still
+    leave it out (they choose freely in the studio, see ``choose_photos``).
     With an AI scene the AI photos come first, then close-ups; the owner's own
-    photos follow, off by default except one unedited photo of the whole
-    garment, which always stays (``default_on``/``included`` handle that).
+    photos follow, off by default where an AI photo shows the same thing
+    (``default_on``/``included`` handle that).
     A scene without AI photos for this product falls back to the studio photos.
     """
     style = style or product.get("style") or settings()["default_style"]
@@ -436,8 +437,9 @@ def _detail_slots(product: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _ai_slots(product: dict[str, Any], scene: str, ai: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    """AI photos (front, back, label), close-ups, then the owner's photos: unedited, and off by default
-    where an AI photo shows the same thing (front, back, label); other photos, e.g. close-ups, stay on."""
+    """AI photos (front, back, label), close-ups, then the owner's photos, unedited. One photo of the whole
+    garment is in by default; photos an AI photo replaces (front, back, label) are off by default and other
+    photos, e.g. close-ups, stay on."""
     slots = []
     for role in aiph.ROLES:
         a = ai.get(role)
@@ -455,11 +457,14 @@ def _ai_slots(product: dict[str, Any], scene: str, ai: dict[str, dict[str, Any]]
         real.append({"key": f"photo:{stem}", "role": role, "file": f, "original": f, "source": p["file"],
                      "kind": "original", "style": ph.ORIGINAL, "ai": False, "default_on": role not in ai})
     real.sort(key=lambda s: ROLE_ORDER.get(s["role"], 5))
+    whole = next((s for s in real if s["role"] in CUTOUT_ROLES), None)
+    if whole:  # one unedited photo of the whole garment is in by default
+        whole["default_on"] = True
     return slots + real
 
 
 def _finish_slots(product: dict[str, Any], slots: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The user's order and choices, the always-one-unedited-photo rule and Vinted's photo limit."""
+    """The user's order and choices, and Vinted's photo limit."""
     order = product.get("order") or []
     rank = {k: i for i, k in enumerate(order)}
     indexed = sorted(enumerate(slots), key=lambda t: rank.get(t[1]["key"], len(order) + t[0]))
@@ -469,12 +474,6 @@ def _finish_slots(product: dict[str, Any], slots: list[dict[str, Any]]) -> list[
     for s in slots:
         s.setdefault("default_on", True)
         s["included"] = s["key"] not in excluded if s["default_on"] else s["key"] in included
-        s["locked"] = False
-    if not any(s["included"] and s["kind"] == "original" and s["role"] in CUTOUT_ROLES for s in slots):
-        for s in slots:
-            if s["kind"] == "original" and s["role"] in CUTOUT_ROLES:
-                s["included"], s["locked"] = True, True
-                break
     count = 0
     for s in slots:
         if s["included"]:
@@ -482,6 +481,28 @@ def _finish_slots(product: dict[str, Any], slots: list[dict[str, Any]]) -> list[
             if count > MAX_PHOTOS:
                 s["included"] = False
     return slots
+
+
+def choose_photos(product: dict[str, Any], on: list[str], off: list[str]) -> dict[str, Any]:
+    """The owner's free choice in the studio: ``on`` are the listing's photos in order, ``off`` are left out.
+
+    Saved as ``order`` plus ``excluded``/``included`` for the photos shown now; choices made earlier
+    for photos of other styles are kept. Photos not named keep their state.
+    """
+    slots = {s["key"]: s for s in resolve_slots(product)}
+    named = [*on, *off]
+    unknown = [k for k in named if k not in slots]
+    if unknown:
+        raise ValueError(f"okänd bild: {unknown[0]}")
+    if len(set(named)) != len(named):
+        raise ValueError("samma bild kan bara finnas en gång")
+    if len(on) > MAX_PHOTOS:
+        raise ValueError(f"Vinted tillåter högst {MAX_PHOTOS} bilder i en annons")
+    chosen = set(named)
+    excluded = [k for k in product.get("excluded") or [] if k not in chosen] + [k for k in off if slots[k]["default_on"]]
+    included = [k for k in product.get("included") or [] if k not in chosen] + [k for k in on if not slots[k]["default_on"]]
+    order = list(dict.fromkeys(named + [k for k in [*slots, *(product.get("order") or [])] if k not in chosen]))
+    return update(product, {"order": order, "excluded": excluded, "included": included})
 
 
 def listing_files(product: dict[str, Any]) -> list[dict[str, Any]]:

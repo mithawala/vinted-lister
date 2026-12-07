@@ -51,11 +51,13 @@ Buyers must get exactly what the photos show.
 4. **Don't invent facts.** Material only from the care label; measurements only
    if the owner gives them; never claim "rökfritt hem", "djurfritt" etc. - that
    belongs in the owner's footer setting in the studio.
-5. At least one **unedited** photo of the whole garment is always in the
-   listing (enforced by the code). By default the description gets a one-line
+5. One **unedited** photo of the whole garment is in every listing by default.
+   The owner chooses the photos freely in the studio and may take it out;
+   don't take it out for them. By default the description gets a one-line
    note on how the photos were made (backgrounds swapped, or AI-made from the
-   owner's photos of this garment); the owner can turn it off (`photo_note`).
-   Decor in AI photos is always noted as not included.
+   owner's photos of this garment, plus that an unedited photo is included
+   while it is); the owner can turn it off (`photo_note`). Decor in AI photos
+   is always noted as not included.
 6. Check every cut-out on the product's `qa/sheet.jpg` before showing it to the
    owner (step 5). If a cut-out lost part of the garment, use the original.
 
@@ -186,8 +188,8 @@ for every garment not yet published, and writes "kör". Then, per garment:
    `products/<id>/ai/<scene>/<role>.jpg`, with metadata stripped and the AI tag
    added. A draft that uses the scene is marked as changed.
 
-In the listing, the AI photos come first, then the real close-ups of flaws,
-then one unedited photo of the whole garment (locked). The owner's front, back
+By default the listing has the AI photos first, then the real close-ups of
+flaws, then one unedited photo of the whole garment. The owner's front, back
 and label photos are available but off by default. Their other photos (e.g. a
 close-up of a print) stay in. A garment with no AI photos in the scene uses its
 studio photos.
@@ -209,9 +211,13 @@ recommendation (the draft is marked changed; `vinted upload <id>` updates it).
 Make sure the studio runs (`vinted studio`, default http://127.0.0.1:8765/,
 keep it running in the background) and give the owner the link - always the
 `127.0.0.1` URL; the owner's own tunnel makes it reachable from the phone. At
-the top they pick the environment for the AI photos (step 5b). Per garment they
-can pick a style (AI environment, studio colours or AI backdrops), reorder or
-drop photos, and compare any photo with the original. They can edit the title,
+the top they pick the environment for the AI photos (step 5b). Per garment
+they see the listing's photos numbered in order (photo 1 is the cover), and
+under a divider the photos that are left out. They tap a photo to add or remove
+it, and drag photos to change the order (on the phone: hold, then drag). The
+magnifier shows a photo large and compares it with the original. On a wide
+screen they can drag the line between photos and text sideways. They can pick a
+style (AI environment, studio colours or AI backdrops), and edit the title,
 price, condition, package size and description, then press **Spara som utkast
 på Vinted** or **Publicera direkt**. The top bar has **Spara alla N som
 utkast** (also updates changed drafts) and **Publicera alla utkast**.

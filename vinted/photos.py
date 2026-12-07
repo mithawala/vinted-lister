@@ -14,7 +14,7 @@ What it never does (these rules keep the photos truthful):
   the garment body is forced fully opaque, so the segmentation model can never
   "cut away" a print, a logo or a stain, or let the backdrop shine through it.
 * Close-ups of defects are cropped straight from the original photo.
-* Every listing keeps at least one unedited photo (see ``products.py``).
+* Every listing starts with one unedited photo (see ``products.py``).
 
 Backdrop plates in ``assets/backdrops`` are AI-generated *empty* surfaces; only
 the background is generated, never the garment. Photos that use them are

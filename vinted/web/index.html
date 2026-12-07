@@ -15,7 +15,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-ap
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 .top{position:sticky;top:0;z-index:5;background:rgba(245,244,241,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-.top-inner{max-width:1180px;margin:0 auto;padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.top-inner{margin:0 auto;padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 .brand{font-weight:700;font-size:17px;letter-spacing:-.01em;margin-right:auto}
 .brand small{display:block;font-weight:400;font-size:12px;color:var(--muted)}
 .tabs{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;order:3;flex:1 1 100%}
@@ -23,7 +23,8 @@ button{cursor:pointer}
 .tab{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;white-space:nowrap}
 .tab[aria-selected=true]{background:var(--ink);border-color:var(--ink);color:#fff}
 .icon-btn{border:1px solid var(--line);background:#fff;border-radius:10px;padding:6px 10px}
-main{max-width:1180px;margin:0 auto;padding:14px}
+main{padding:14px}
+@media(min-width:900px){main{padding:16px 20px}.top-inner{padding:10px 20px}}
 .settings{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:14px;margin-bottom:14px;display:grid;gap:10px}
 .settings[hidden]{display:none}
 .auth{background:var(--amber-bg);border:1px solid #f1d7a8;border-radius:var(--radius);padding:12px 14px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
@@ -58,18 +59,27 @@ main{max-width:1180px;margin:0 auto;padding:14px}
 .login-row.keys button{flex:1 1 0;padding:8px 4px}
 .login .hint{color:#bbb;max-width:520px;text-align:center}
 .empty{text-align:center;color:var(--muted);padding:60px 10px}
-.card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);margin-bottom:18px;overflow:hidden}
+.card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);margin-bottom:18px;overflow:clip}
 .card-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .card-head h2{font-size:16px;margin:0;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .num{color:var(--muted);font-variant-numeric:tabular-nums}
 .chip{font-size:12px;border-radius:999px;padding:3px 9px;white-space:nowrap;font-weight:600}
 .st-review{background:var(--amber-bg);color:var(--amber)}.st-draft{background:var(--teal-bg);color:var(--accent)}
 .st-published{background:var(--green-bg);color:var(--green)}.st-dirty{background:#fff;border:1px solid var(--amber);color:var(--amber)}
-.card-body{display:grid;grid-template-columns:1fr;gap:0}
-@media(min-width:900px){.card-body{grid-template-columns:minmax(0,46%) minmax(0,1fr)}.media{border-right:1px solid var(--line)}}
+.card-body{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
+.split{display:none}
+@media(min-width:900px){
+  .card-body{grid-template-columns:minmax(0,var(--split,56%)) 18px minmax(0,1fr)}
+  .split{display:block;position:relative;cursor:col-resize;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}
+  .split::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:1px;margin-left:-.5px;background:var(--line)}
+  .split:hover::before,.split:focus-visible::before,.split.active::before{width:3px;margin-left:-1.5px;background:var(--accent)}
+  .split span{position:sticky;top:calc(50vh - 26px);display:block;width:12px;height:52px;margin:26px auto;border-radius:7px;background:#fff;border:1px solid #cfcbc4;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+  .split span::before{content:"";position:absolute;inset:14px 3px;border-left:2px dotted #a9a49b;border-right:2px dotted #a9a49b}
+  .split:hover span,.split:focus-visible span,.split.active span{border-color:var(--accent)}
+}
+body.is-resizing,body.is-resizing *{cursor:col-resize !important;user-select:none !important}
 .media,.fields{padding:14px;min-width:0}
-.hero{display:block;width:100%;max-width:440px;margin:0 auto 12px;border:0;padding:0;background:#eee;border-radius:12px;overflow:hidden;aspect-ratio:3/4}
-.hero img{width:100%;height:100%;object-fit:cover;display:block}
+.media{container-type:inline-size}
 .section-label{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:10px 0 6px;font-weight:600}
 .styles{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity}
 @media(min-width:900px){.styles{flex-wrap:wrap;overflow:visible}}
@@ -78,16 +88,38 @@ main{max-width:1180px;margin:0 auto;padding:14px}
 .style-chip span{display:block;font-size:11.5px;line-height:1.2;margin-top:4px}
 .style-chip em{display:inline-block;font-style:normal;font-size:10px;background:#efe9ff;color:#5b3fb5;border-radius:6px;padding:0 5px;margin-top:2px}
 .style-chip[aria-pressed=true]{border-color:var(--accent)}
-.strip{list-style:none;margin:0;padding:0 0 4px;display:flex;gap:8px;overflow-x:auto;-webkit-overflow-scrolling:touch}
-.slot{flex:0 0 auto;width:92px;position:relative}
-.slot img{width:92px;height:122px;object-fit:cover;border-radius:8px;display:block;background:#eee;cursor:zoom-in}
-.slot.excluded img{opacity:.3;filter:grayscale(1)}
-.badge{position:absolute;top:4px;left:4px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;border-radius:6px;padding:0 5px}
-.tag{position:absolute;top:4px;right:4px;font-size:10px;border-radius:6px;padding:0 5px;background:#fff;color:var(--ink)}
-.tag.ai{background:#efe9ff;color:#5b3fb5}.tag.orig{background:var(--green-bg);color:var(--green)}.tag.det{background:var(--amber-bg);color:var(--amber)}
-.slot-actions{display:flex;justify-content:space-between;margin-top:4px}
-.slot-actions button{border:1px solid var(--line);background:#fff;border-radius:8px;min-width:28px;height:28px;padding:0 6px;font-size:13px}
-.slot-actions button:disabled{opacity:.35;cursor:default}
+.picks-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:2px 0 2px}
+.picks-head h3{font-size:16px;margin:0}
+.picks-count{font-size:13px;color:var(--muted);white-space:nowrap}
+.picks-help{font-size:13px;color:var(--muted);margin:0 0 10px}
+.picks{--gap:8px;--tile:94px;list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--tile),1fr));gap:var(--gap)}
+@media(min-width:900px){.picks{--gap:12px;--tile:140px}}
+@container (min-width:300px){.pick.cover{grid-column:span 2;grid-row:span 2}}
+.pick{position:relative;min-width:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.pick-hit{display:block;width:100%;aspect-ratio:3/4;padding:0;margin:0;border:3px solid var(--accent);border-radius:12px;background:#eee;overflow:hidden;cursor:grab;box-shadow:0 2px 8px rgba(10,117,121,.18)}
+.pick-hit:disabled{cursor:default}
+.pick-hit img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;-webkit-user-drag:none;-webkit-touch-callout:none}
+.pick-hit:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.pick.off .pick-hit{border:2px dashed #bdb8af;background:#f1f0ec;box-shadow:none;cursor:pointer}
+.pick.off .pick-hit img{opacity:.42;filter:grayscale(.75)}
+@media(hover:hover){.pick.off:hover .pick-hit img{opacity:.8;filter:none}.pick.off:hover .pick-check{background:var(--accent);color:#fff;box-shadow:0 0 0 2px #fff}}
+.pick-num{position:absolute;top:8px;left:8px;min-width:26px;height:26px;padding:0 8px;border-radius:999px;background:var(--accent);color:#fff;font-weight:700;font-size:13px;display:flex;align-items:center;justify-content:center;pointer-events:none;box-shadow:0 0 0 2px #fff}
+.pick-check{position:absolute;top:8px;right:8px;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;line-height:1;pointer-events:none;background:var(--accent);color:#fff;box-shadow:0 0 0 2px #fff}
+.pick.off .pick-check{background:rgba(255,255,255,.95);color:var(--ink);box-shadow:0 0 0 1.5px #a9a49b;font-size:20px;font-weight:500}
+.pick-tag{position:absolute;left:8px;bottom:8px;font-size:11px;font-weight:600;border-radius:6px;padding:1px 6px;pointer-events:none;background:#fff;color:var(--ink)}
+.pick-tag.ai{background:#efe9ff;color:#5b3fb5}.pick-tag.orig{background:var(--green-bg);color:var(--green)}.pick-tag.det{background:var(--amber-bg);color:var(--amber)}
+.zoom{position:absolute;right:6px;bottom:6px;width:32px;height:32px;border-radius:50%;border:0;padding:0;background:rgba(20,20,18,.6);color:#fff;display:flex;align-items:center;justify-content:center;cursor:zoom-in}
+.zoom svg{width:16px;height:16px}
+.pick-divider{grid-column:1/-1;display:flex;align-items:center;gap:10px;font-size:13px;font-weight:600;color:var(--muted);padding:8px 0 2px;text-align:center}
+.pick-divider::before,.pick-divider::after{content:"";flex:1;height:1px;background:#d6d2cb}
+.pick-divider.drop-into{color:var(--accent)}.pick-divider.drop-into::before,.pick-divider.drop-into::after{height:3px;background:var(--accent)}
+.pick.drop-before::before,.pick.drop-after::before{content:"";position:absolute;top:0;bottom:0;width:4px;border-radius:2px;background:var(--accent);z-index:3}
+.pick.drop-before::before{left:calc(var(--gap) / -2 - 2px)}.pick.drop-after::before{right:calc(var(--gap) / -2 - 2px)}
+.pick.dragging{opacity:.3}
+.drag-ghost{position:fixed;left:0;top:0;z-index:40;width:90px;pointer-events:none;border-radius:10px;overflow:hidden;border:3px solid var(--accent);box-shadow:0 12px 30px rgba(0,0,0,.35);background:#eee}
+.drag-ghost img{width:100%;aspect-ratio:3/4;object-fit:cover;display:block}
+body.is-dragging,body.is-dragging *{cursor:grabbing !important;user-select:none !important;-webkit-user-select:none !important}
+.picks-warn{font-size:13px;background:var(--amber-bg);color:var(--amber);border-radius:10px;padding:7px 10px;margin:10px 0 0}
 .hint{font-size:12px;color:var(--muted);margin:6px 0 0}
 label{display:block;font-size:13px;color:var(--muted);margin:0 0 4px}
 .field{margin-bottom:12px}
@@ -118,7 +150,11 @@ details.sold{font-size:13px;margin-bottom:12px}details.sold ul{margin:6px 0 0;pa
 .lb-bar .cap{flex:1 1 200px;font-size:13px;min-width:0}
 .lb-bar button{background:rgba(255,255,255,.12);border:0;color:#fff;border-radius:10px;padding:8px 12px}
 .lb-bar button[hidden]{display:none}
-.lb-stage{flex:1;display:flex;gap:10px;align-items:center;justify-content:center;padding:0 10px 10px;min-height:0}
+.lb-bar button.add{background:var(--accent)}
+.lb-actions{justify-content:center;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+.lb-actions button{padding:11px 14px}
+.lb-actions #lb-prev,.lb-actions #lb-next{min-width:48px}
+.lb-stage{flex:1;display:flex;gap:10px;align-items:center;justify-content:center;padding:0 10px;min-height:0}
 .lb-stage figure{margin:0;flex:1;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:0}
 .lb-stage img{max-width:100%;max-height:calc(100% - 22px);object-fit:contain;border-radius:6px}
 .lb-stage figcaption{color:#ccc;font-size:12px;margin-top:4px}
@@ -148,9 +184,9 @@ details.sold{font-size:13px;margin-bottom:12px}details.sold ul{margin:6px 0 0;pa
   <p class="hint">Bilden är Vinteds riktiga sida, öppen på datorn. Tryck i den för att klicka, dra för att skjuta reglage. Det du skriver skickas till fältet du tryckt på och sparas inte här.</p>
 </div>
 <div class="lightbox" id="lightbox" hidden>
-  <div class="lb-bar"><button id="lb-prev" aria-label="Föregående">◀</button><div class="cap" id="lb-cap"></div>
-    <button id="lb-compare">Jämför med original</button><button id="lb-next" aria-label="Nästa">▶</button><button id="lb-close">Stäng</button></div>
+  <div class="lb-bar"><div class="cap" id="lb-cap"></div><button id="lb-close">Stäng ✕</button></div>
   <div class="lb-stage" id="lb-stage"></div>
+  <div class="lb-bar lb-actions"><button id="lb-prev" aria-label="Föregående bild">◀</button><button id="lb-pick">Ta med i annonsen</button><button id="lb-compare">Jämför</button><button id="lb-next" aria-label="Nästa bild">▶</button></div>
 </div>
 <div class="toast" id="toast" hidden></div>
 <script>
@@ -164,20 +200,33 @@ const $ = (sel, el = document) => el.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const kr = (v) => (v == null || isNaN(v)) ? "–" : Math.round(v).toLocaleString("sv-SE") + " kr";
 
+// every change sent to the server bumps editGen; a state fetched while one was underway may be stale
+let editGen = 0, saving = 0;
 async function api(method, url, body) {
-  const r = await fetch(url, {method, headers: {"Content-Type": "application/json", "X-Studio-Token": TOKEN},
-                              body: body === undefined ? undefined : JSON.stringify(body)});
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || r.statusText);
-  return data;
+  const write = method !== "GET";
+  if (write) { saving++; editGen++; }
+  try {
+    const r = await fetch(url, {method, headers: {"Content-Type": "application/json", "X-Studio-Token": TOKEN},
+                                body: body === undefined ? undefined : JSON.stringify(body)});
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || r.statusText);
+    return data;
+  } finally { if (write) { saving--; editGen++; } }
 }
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(timers.toast); timers.toast = setTimeout(() => t.hidden = true, 4200); }
 const byId = (id) => S.products.find((p) => p.id === id);
 
 async function load(force) {
-  const data = await api("GET", "/api/state");
-  if (!force && data.rev === S.rev) return;
-  S = data; render();
+  for (let i = 0; i < 5; i++) {
+    const gen = editGen;
+    const data = await api("GET", "/api/state");
+    if (gen === editGen && !saving) {
+      if (force || data.rev !== S.rev) { S = data; render(); }
+      return;
+    }
+    if (!force) return;  // a change is being saved; the next refresh picks it up
+    await new Promise((r) => setTimeout(r, 300));
+  }
 }
 
 function render() {
@@ -255,24 +304,48 @@ async function runBulk(action) {
   toast(`${ok} av ${list.length} ${action === "draft" ? "sparade som utkast" : "publicerade"} ✓`);
 }
 
+const ZOOM_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
+const COARSE = matchMedia("(pointer: coarse)").matches;
+const SPLIT = {min: 28, max: 72, def: 56, v: 56};
+const splitSlots = (p) => [p.slots.filter((s) => s.included), p.slots.filter((s) => !s.included)];
+function slotKind(s) {
+  if (s.kind === "ai") return ["ai", "AI-bild"];
+  if (s.kind === "detail") return ["det", "Närbild"];
+  if (s.kind === "original") return ["orig", "Ditt foto"];
+  return s.ai ? ["ai", "AI-bakgrund"] : ["", "Ny bakgrund"];
+}
+
+// The listing's photos first (numbered, in order), then a divider, then the photos left out.
+function picks(p, ro) {
+  const [on, off] = splitSlots(p);
+  const tile = (s, i) => {
+    const [cls, name] = slotKind(s), what = s.label ? `${name}: ${s.label}` : name;
+    return `<li class="pick ${s.included ? "on" : "off"}${s.included && i === 0 ? " cover" : ""}" data-key="${esc(s.key)}">
+      <button class="pick-hit" data-pick aria-pressed="${s.included}" ${ro ? "disabled" : ""}
+        aria-label="${esc(what)} – ${s.included ? `bild ${i + 1} i annonsen, tryck för att ta bort` : "inte med, tryck för att ta med"}"><img src="${esc(s.thumb)}" alt="" draggable="false" loading="lazy"></button>
+      ${s.included ? `<span class="pick-num">${i + 1}${i === 0 ? " · Omslag" : ""}</span>` : ""}
+      ${ro ? "" : `<span class="pick-check" aria-hidden="true">${s.included ? "✓" : "+"}</span>`}
+      <span class="pick-tag ${cls}">${esc(name)}</span>
+      <button class="zoom" data-open="${esc(s.key)}" aria-label="Visa stor bild">${ZOOM_ICON}</button></li>`;
+  };
+  const divider = ro ? "" : `<li class="pick-divider" data-divider>${off.length
+    ? `Inte med i annonsen (${off.length}) – tryck på en bild för att ta med den` : "Alla bilder är med – dra hit en bild för att ta bort den"}</li>`;
+  return `<ol class="picks">${on.map(tile).join("")}${divider}${ro ? "" : off.map(tile).join("")}</ol>`;
+}
+
 function card(p) {
   const L = p.listing || {};
-  const included = p.slots.filter((s) => s.included);
-  const hero = included[0] || p.slots[0];
+  const ro = p.status === "published";
+  const [on, off] = splitSlots(p);
   const statusChip = `<span class="chip st-${p.status}">${STATUS[p.status] || p.status}</span>` + (p.dirty ? ` <span class="chip st-dirty">Ändrad – ej uppdaterad på Vinted</span>` : "");
   const styles = p.styles.map((s) => `<button class="style-chip" data-style="${esc(s.key)}" aria-pressed="${s.key === p.style}">
       <img loading="lazy" src="${esc(s.thumb)}" alt=""><span>${esc(s.label)}</span>${s.kind === "ai" ? "<em>AI-bild</em>" : s.ai ? "<em>AI-bakgrund</em>" : ""}</button>`).join("");
-  let n = 0;
-  const strip = p.slots.map((s, i) => {
-    const num = s.included ? ++n : "";
-    const tag = s.kind === "ai" ? `<span class="tag ai">AI-bild</span>` : s.kind === "detail" ? `<span class="tag det">Närbild</span>` : s.kind === "original" ? `<span class="tag orig">Original</span>` : s.ai ? `<span class="tag ai">AI-bakgrund</span>` : "";
-    return `<li class="slot ${s.included ? "" : "excluded"}" data-key="${esc(s.key)}">
-      <img loading="lazy" src="${esc(s.thumb)}" alt="${esc(s.label || s.role || "")}" data-open="${i}">
-      ${num ? `<span class="badge">${num}</span>` : ""}${tag}
-      <div class="slot-actions"><button data-move="-1" ${i === 0 ? "disabled" : ""} aria-label="Flytta vänster">◀</button>
-      <button data-toggle ${s.locked ? "disabled title='Minst ett oredigerat foto måste vara med'" : ""} aria-label="Ta med eller ta bort">${s.included ? "✓" : "✕"}</button>
-      <button data-move="1" ${i === p.slots.length - 1 ? "disabled" : ""} aria-label="Flytta höger">▶</button></div></li>`;
-  }).join("");
+  const help = ro ? "Annonsen är publicerad – bilderna ändrar du på Vinted."
+    : `Tryck på en bild för att ta med eller ta bort den. ${COARSE ? "Håll inne en bild och dra" : "Dra en bild"} för att flytta den – bild 1 blir omslaget.`;
+  const warn = ro ? [] : [
+    !on.length && "Välj minst en bild – annonsen behöver bilder.",
+    off.some((s) => s.kind === "detail") && /närbild/i.test(L.description || "") && "Texten hänvisar till en närbild som inte är med i annonsen.",
+  ].filter(Boolean);
   const band = L.price_band;
   const bandText = band && band.source === "active"
     ? `Vinted har inget prisförslag för märket. ${band.count} liknande annonser ute nu kostar oftast <b>${kr(band.min)}–${kr(band.max)}</b> (mitten ${kr(band.mid)})`
@@ -300,39 +373,43 @@ function card(p) {
     actions = `<button class="btn primary" data-action="draft" ${isBusy ? "disabled" : ""}>Spara som utkast på Vinted</button>
       <button class="btn" data-action="publish" ${isBusy ? "disabled" : ""}>Publicera direkt</button>`;
   }
-  const ro = p.status === "published" ? "disabled" : "";
+  const dis = ro ? "disabled" : "";
   const A = p.ai_scene;
   const aiNote = !A || p.status === "published" ? "" : !A.active
     ? `<p class="ai-note">Inga AI-bilder i miljön <b>${esc(A.label)}</b> för plagget än – studiofotona visas så länge. Skriv <b>kör</b> till Copilot i chatten.</p>`
     : A.missing.length ? `<p class="ai-note">AI-bild saknas för: ${esc(A.missing.join(", "))}. Skriv <b>kör</b> till Copilot i chatten.</p>` : "";
-  const hint = p.slots.some((s) => s.kind === "ai" && s.included)
-    ? `AI-bilderna är gjorda från dina foton${(S.settings || {}).ai_flag === false ? "" : " och märks som AI på Vinted"}. Ett oredigerat foto och närbilder på defekter följer alltid med. Tryck på en bild för att jämföra med ditt foto.`
-    : "Plagget är aldrig retuscherat. Minst ett oredigerat originalfoto följer alltid med. Tryck på en bild för att jämföra med originalet.";
+  const hint = on.some((s) => s.kind === "ai")
+    ? `AI-bilderna är gjorda från dina foton${(S.settings || {}).ai_flag === false ? "" : " och märks som AI på Vinted"}. Tryck på förstoringsglaset för att se en bild stor och jämföra med ditt foto.`
+    : on.some((s) => s.kind === "styled") ? "Bara bakgrunden är bytt – plagget är ditt foto. Tryck på förstoringsglaset för att se en bild stor och jämföra med originalet."
+    : "Tryck på förstoringsglaset för att se en bild stor.";
   return `<article class="card" data-id="${esc(p.id)}">
     <header class="card-head"><span class="num">#${esc(p.id.split("-")[0])}</span><h2>${esc(L.title || p.id)}</h2>${statusChip}</header>
     <div class="card-body">
       <section class="media">
-        <button class="hero" data-open="${p.slots.indexOf(hero)}" aria-label="Visa stor bild"><img src="${esc(hero ? hero.thumb : "")}" alt=""></button>
         ${aiNote}
+        <div class="picks-head"><h3>Bilder i annonsen</h3><span class="picks-count">${on.length} av max ${S.max_photos || 20}</span></div>
+        <p class="picks-help">${help}</p>
+        ${picks(p, ro)}
+        ${warn.map((w) => `<p class="picks-warn">${esc(w)}</p>`).join("")}
         <div class="section-label">Stil för alla bilder</div><div class="styles">${styles}</div>
-        <div class="section-label">Bilder i annonsen (${included.length})</div><ol class="strip">${strip}</ol>
         <p class="hint">${hint}</p>
       </section>
+      <div class="split" role="separator" aria-orientation="vertical" aria-label="Dra för att ändra bredden på kolumnerna" aria-valuemin="${SPLIT.min}" aria-valuemax="${SPLIT.max}" aria-valuenow="${Math.round(SPLIT.v)}" tabindex="0" title="Dra åt sidan för att ändra bredden. Dubbelklicka för att återställa."><span></span></div>
       <section class="fields">
         ${p.defects.length ? `<div class="defects"><strong>Synliga defekter (nämns i texten och syns på bilderna)</strong><ul>${p.defects.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div>` : ""}
         ${p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ""}
         ${(p.warnings || []).map((w) => `<p class="notes">⚠ ${esc(w)}</p>`).join("")}
         <div class="field"><label for="t-${esc(p.id)}">Titel <span class="count" data-count="title">${(L.title || "").length}/100</span></label>
-          <input id="t-${esc(p.id)}" data-field="title" maxlength="100" value="${esc(L.title)}" ${ro}></div>
+          <input id="t-${esc(p.id)}" data-field="title" maxlength="100" value="${esc(L.title)}" ${dis}></div>
         <div class="row">
-          <div class="field"><label for="p-${esc(p.id)}">Pris (kr)</label><input id="p-${esc(p.id)}" data-field="price" type="number" inputmode="numeric" min="1" step="1" value="${L.price ?? ""}" ${ro}></div>
-          <div class="field"><label for="c-${esc(p.id)}">Skick</label><select id="c-${esc(p.id)}" data-field="condition" ${ro}>${conds}</select></div>
+          <div class="field"><label for="p-${esc(p.id)}">Pris (kr)</label><input id="p-${esc(p.id)}" data-field="price" type="number" inputmode="numeric" min="1" step="1" value="${L.price ?? ""}" ${dis}></div>
+          <div class="field"><label for="c-${esc(p.id)}">Skick</label><select id="c-${esc(p.id)}" data-field="condition" ${dis}>${conds}</select></div>
         </div>
-        <div class="field"><label for="k-${esc(p.id)}">Paketstorlek (köparen betalar frakten)</label><select id="k-${esc(p.id)}" data-field="package_size" ${ro}>${pkgs}</select></div>
+        <div class="field"><label for="k-${esc(p.id)}">Paketstorlek (köparen betalar frakten)</label><select id="k-${esc(p.id)}" data-field="package_size" ${dis}>${pkgs}</select></div>
         ${p.status === "published" ? "" : bandHtml}
         <dl class="facts">${facts}</dl>
         <div class="field"><label for="d-${esc(p.id)}">Beskrivning <span class="count" data-count="description">${(L.description || "").length}</span></label>
-          <textarea id="d-${esc(p.id)}" data-field="description" ${ro}>${esc(L.description)}</textarea></div>
+          <textarea id="d-${esc(p.id)}" data-field="description" ${dis}>${esc(L.description)}</textarea></div>
         ${soldHtml}
         <div class="actions">${actions}</div>
         <p class="save-state" data-save></p>
@@ -352,17 +429,24 @@ function renderSettings() {
 }
 
 function replaceCard(view) {
+  // never redraw a card while a photo on it is held - the save is applied when it's let go
+  if (DRAG.press && DRAG.press.pid === view.id) { DRAG.pending = {view, seq: pickSeq[view.id] || 0}; return; }
   const i = S.products.findIndex((p) => p.id === view.id);
   if (i >= 0) S.products[i] = view; else S.products.push(view);
   const el = document.querySelector(`.card[data-id="${CSS.escape(view.id)}"]`);
   if (!el || (tab !== "all" && view.status !== tab)) { render(); return; }
   const a = document.activeElement;
   const keep = a && el.contains(a) && a.dataset.field ? {field: a.dataset.field, v: a.value, s: a.selectionStart, e: a.selectionEnd} : null;
+  const keepPick = a && el.contains(a) && a.classList.contains("pick-hit") ? a.closest(".pick").dataset.key : null;
   const tmp = document.createElement("div"); tmp.innerHTML = card(view);
   const fresh = tmp.firstElementChild; el.replaceWith(fresh);
   if (keep) {  // keep typing where you were; the server copy may lag behind the debounce
     const n = fresh.querySelector(`[data-field="${keep.field}"]`);
     if (n) { n.value = keep.v; n.focus(); try { n.setSelectionRange(keep.s, keep.e); } catch (e) {} }
+  }
+  if (keepPick) {  // keyboard users stay on the photo they were moving
+    const n = fresh.querySelector(`.pick[data-key="${CSS.escape(keepPick)}"] .pick-hit`);
+    if (n) n.focus({preventScroll: true});
   }
 }
 
@@ -379,8 +463,185 @@ async function patch(id, body, quiet) {
   } catch (e) { if (se()) se().textContent = ""; toast(e.message); }
 }
 
+// ---- photo choice: tap a photo to add or remove it, drag to move it (mouse at once, touch after a short hold)
+const DRAG = {press: null, active: false, pending: null, ended: 0, raf: 0, resizing: false};
+const pickSeq = {}, pickChain = {};
+function choose(p, on, off, focusKey) {
+  const max = S.max_photos || 20;
+  if (on.length > max) { toast(`Vinted tillåter högst ${max} bilder i en annons.`); return false; }
+  const by = Object.fromEntries(p.slots.map((s) => [s.key, s]));
+  const slots = [...on.map((k) => ({...by[k], included: true})), ...off.map((k) => ({...by[k], included: false}))];
+  const sig = (list) => list.map((s) => (s.included ? "+" : "-") + s.key).join(",");
+  if (sig(slots) === sig(p.slots)) return false;
+  p.slots = slots;
+  replaceCard(p);
+  if (focusKey) {
+    const b = document.querySelector(`.card[data-id="${CSS.escape(p.id)}"] .pick[data-key="${CSS.escape(focusKey)}"] .pick-hit`);
+    if (b) b.focus({preventScroll: true});
+  }
+  const id = p.id, n = pickSeq[id] = (pickSeq[id] || 0) + 1;
+  const se = () => document.querySelector(`.card[data-id="${CSS.escape(id)}"] [data-save]`);
+  if (se()) se().textContent = "Sparar…";
+  saving++; editGen++;  // queued behind an earlier save, but already shown
+  pickChain[id] = (pickChain[id] || Promise.resolve()).then(async () => {
+    try {
+      const view = await api("PUT", `/api/products/${encodeURIComponent(id)}`, {pick: {on, off}});
+      if (pickSeq[id] !== n) return;  // a newer choice is already on its way
+      replaceCard(view); if (se()) se().textContent = "Sparat ✓";
+    } catch (e) { toast(e.message); if (pickSeq[id] === n) setTimeout(() => load(true), 0); }
+    finally { saving--; editGen++; }
+  });
+  return true;
+}
+function togglePick(p, key, keepFocus) {
+  const [on, off] = splitSlots(p).map((l) => l.map((s) => s.key));
+  if (on.includes(key)) { on.splice(on.indexOf(key), 1); off.unshift(key); }
+  else { off.splice(off.indexOf(key), 1); on.push(key); }
+  return choose(p, on, off, keepFocus ? key : null);
+}
+
+document.addEventListener("pointerdown", (ev) => {
+  const tile = ev.target.closest(".pick");
+  if (!tile || ev.target.closest(".zoom") || DRAG.press || (ev.pointerType === "mouse" && ev.button !== 0)) return;
+  const cardEl = tile.closest(".card"), p = cardEl && byId(cardEl.dataset.id);
+  if (!p || p.status === "published" || busy.has(p.id)) return;
+  if (ev.pointerType === "mouse") ev.preventDefault();  // no native image drag or text selection
+  const P = DRAG.press = {tile, grid: tile.closest(".picks"), pid: p.id, key: tile.dataset.key, id: ev.pointerId,
+    touch: ev.pointerType !== "mouse", x: ev.clientX, y: ev.clientY, lx: ev.clientX, ly: ev.clientY, target: null, timer: 0};
+  if (P.touch) P.timer = setTimeout(startDrag, 320);
+});
+document.addEventListener("pointermove", (ev) => {
+  const P = DRAG.press; if (!P || ev.pointerId !== P.id) return;
+  P.lx = ev.clientX; P.ly = ev.clientY;
+  if (DRAG.active) { moveDrag(); return; }
+  const moved = Math.hypot(P.lx - P.x, P.ly - P.y);
+  if (P.touch) { if (moved > 10) endPress(true); }  // the finger is scrolling the page, not holding a photo
+  else if (moved > 6) startDrag();
+});
+document.addEventListener("pointerup", (ev) => { if (DRAG.press && ev.pointerId === DRAG.press.id) endPress(false); });
+document.addEventListener("pointercancel", (ev) => { if (DRAG.press && ev.pointerId === DRAG.press.id) endPress(true); });
+document.addEventListener("touchmove", (ev) => { if (DRAG.active) ev.preventDefault(); }, {passive: false});
+document.addEventListener("contextmenu", (ev) => { if (DRAG.press || (COARSE && ev.target.closest(".pick"))) ev.preventDefault(); });
+
+function startDrag() {
+  const P = DRAG.press; if (!P || DRAG.active) return;
+  clearTimeout(P.timer);
+  if (!P.tile.isConnected) { DRAG.press = null; return; }
+  DRAG.active = true;
+  P.tile.classList.add("dragging");
+  document.body.classList.add("is-dragging");
+  const img = P.tile.querySelector("img");
+  P.ghost = document.createElement("div"); P.ghost.className = "drag-ghost";
+  P.ghost.innerHTML = `<img src="${esc(img ? img.getAttribute("src") : "")}" alt="">`;
+  document.body.append(P.ghost);
+  if (P.touch && navigator.vibrate) { try { navigator.vibrate(15); } catch (e) {} }
+  moveDrag();
+  DRAG.raf = requestAnimationFrame(autoScroll);
+}
+function dropTarget(P) {
+  let best = null, bestD = Infinity;
+  for (const el of P.grid.querySelectorAll(".pick, .pick-divider")) {
+    const r = el.getBoundingClientRect();
+    const d = Math.hypot(Math.max(r.left - P.lx, 0, P.lx - r.right), Math.max(r.top - P.ly, 0, P.ly - r.bottom));
+    if (d < bestD) { bestD = d; best = {el, r}; }
+  }
+  if (!best || bestD > 60 || best.el === P.tile) return null;
+  if (best.el.hasAttribute("data-divider")) return {el: best.el, side: "into"};
+  return {el: best.el, side: P.lx < best.r.left + best.r.width / 2 ? "before" : "after"};
+}
+function clearDrop(grid) {
+  grid.querySelectorAll(".drop-before, .drop-after, .drop-into").forEach((el) => el.classList.remove("drop-before", "drop-after", "drop-into"));
+}
+function moveDrag() {
+  const P = DRAG.press;
+  P.ghost.style.transform = `translate(${P.lx - 45}px, ${P.ly - (P.touch ? 150 : 60)}px) rotate(3deg)`;
+  const t = dropTarget(P);
+  if (t && P.target && t.el === P.target.el && t.side === P.target.side) return;
+  clearDrop(P.grid);
+  P.target = t;
+  if (t) t.el.classList.add("drop-" + t.side);
+}
+function autoScroll() {
+  if (!DRAG.active) return;
+  const P = DRAG.press, top = $(".top").getBoundingClientRect().bottom + 40, bottom = innerHeight - 50;
+  const dy = P.ly < top ? -Math.min(24, Math.ceil((top - P.ly) / 3)) : P.ly > bottom ? Math.min(24, Math.ceil((P.ly - bottom) / 3)) : 0;
+  if (dy) { scrollBy(0, dy); moveDrag(); }
+  DRAG.raf = requestAnimationFrame(autoScroll);
+}
+function endPress(cancelled) {
+  const P = DRAG.press; if (!P) return;
+  clearTimeout(P.timer);
+  const wasDrag = DRAG.active, pending = DRAG.pending;
+  DRAG.press = null; DRAG.active = false; DRAG.pending = null;
+  cancelAnimationFrame(DRAG.raf);
+  if (wasDrag) {
+    DRAG.ended = Date.now();  // the click that follows a drag must not add or remove the photo
+    if (P.ghost) P.ghost.remove();
+    P.tile.classList.remove("dragging");
+    document.body.classList.remove("is-dragging");
+    clearDrop(P.grid);
+    if (!cancelled && P.target) dropOn(P);
+  }
+  // a save that came back while the photo was held; skipped if a newer choice was made since
+  if (pending) setTimeout(() => { if ((pickSeq[pending.view.id] || 0) === pending.seq) replaceCard(pending.view); }, 0);
+}
+function dropOn(P) {
+  const p = byId(P.pid); if (!p) return false;
+  const [on, off] = splitSlots(p).map((l) => l.map((s) => s.key).filter((k) => k !== P.key));
+  if (P.target.side === "into") off.unshift(P.key);
+  else {
+    const k = P.target.el.dataset.key, list = on.includes(k) ? on : off;
+    list.splice(list.indexOf(k) + (P.target.side === "after" ? 1 : 0), 0, P.key);
+  }
+  return choose(p, on, off);
+}
+// keyboard: Alt + arrow keys move the focused photo
+document.addEventListener("keydown", (e) => {
+  const b = e.target.closest && e.target.closest(".pick-hit");
+  if (!b || !e.altKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+  const p = byId(b.closest(".card").dataset.id), key = b.closest(".pick").dataset.key;
+  if (!p || p.status === "published") return;
+  const [on, off] = splitSlots(p).map((l) => l.map((s) => s.key));
+  const list = on.includes(key) ? on : off, i = list.indexOf(key), j = i + (e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1);
+  if (j < 0 || j >= list.length) return;
+  e.preventDefault();
+  [list[i], list[j]] = [list[j], list[i]];
+  choose(p, on, off, key);
+});
+
+// ---- the line between photos and text: drag it sideways (desktop), double-click to reset
+function setSplit(v, save) {
+  SPLIT.v = Math.max(SPLIT.min, Math.min(SPLIT.max, v));
+  document.documentElement.style.setProperty("--split", SPLIT.v + "%");
+  document.querySelectorAll(".split").forEach((el) => el.setAttribute("aria-valuenow", Math.round(SPLIT.v)));
+  if (save) localStorage.setItem("vs-split", SPLIT.v.toFixed(1));
+}
+setSplit(Number(localStorage.getItem("vs-split")) || SPLIT.def, false);
+document.addEventListener("pointerdown", (ev) => {
+  const sp = ev.target.closest(".split");
+  if (!sp || (ev.pointerType === "mouse" && ev.button !== 0)) return;
+  ev.preventDefault();
+  const r = sp.parentElement.getBoundingClientRect(), half = sp.getBoundingClientRect().width / 2;
+  DRAG.resizing = true; sp.classList.add("active"); document.body.classList.add("is-resizing");
+  try { sp.setPointerCapture(ev.pointerId); } catch (e) {}
+  const move = (e) => setSplit((e.clientX - half - r.left) / r.width * 100, false);
+  const up = () => {
+    DRAG.resizing = false; sp.classList.remove("active"); document.body.classList.remove("is-resizing");
+    setSplit(SPLIT.v, true);
+    sp.removeEventListener("pointermove", move); sp.removeEventListener("pointerup", up); sp.removeEventListener("pointercancel", up);
+  };
+  sp.addEventListener("pointermove", move); sp.addEventListener("pointerup", up); sp.addEventListener("pointercancel", up);
+});
+document.addEventListener("dblclick", (ev) => { if (ev.target.closest(".split")) setSplit(SPLIT.def, true); });
+document.addEventListener("keydown", (ev) => {
+  if (!ev.target.classList || !ev.target.classList.contains("split")) return;
+  const step = {ArrowLeft: -2, ArrowRight: 2}[ev.key];
+  if (step) { ev.preventDefault(); setSplit(SPLIT.v + step, true); }
+  else if (ev.key === "Home" || ev.key === "End") { ev.preventDefault(); setSplit(ev.key === "Home" ? SPLIT.min : SPLIT.max, true); }
+});
+
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("button, img[data-open]");
+  const t = ev.target.closest("button");
   if (!t) return;
   if (t.dataset.tab) { tab = t.dataset.tab; localStorage.setItem("vs-tab", tab); render(); return; }
   if (t.id === "settings-btn") { const s = $("#settings"); s.hidden = !s.hidden; t.setAttribute("aria-expanded", String(!s.hidden)); return; }
@@ -395,23 +656,11 @@ document.addEventListener("click", async (ev) => {
   }
   const cardEl = t.closest(".card"); if (!cardEl) return;
   const id = cardEl.dataset.id, p = byId(id);
-  if (t.dataset.open !== undefined) { openLightbox(p, Number(t.dataset.open)); return; }
+  if (t.dataset.open !== undefined) { openLightbox(id, t.dataset.open); return; }
   if (t.dataset.style) { if (p.status !== "published") patch(id, {style: t.dataset.style}); return; }
   if (t.dataset.price) { const v = Math.round(Number(t.dataset.price)); $('[data-field="price"]', cardEl).value = v; patch(id, {listing: {price: v}}, true); return; }
-  if (t.dataset.move || t.hasAttribute("data-toggle")) {
-    if (p.status === "published") return;
-    const keys = p.slots.map((s) => s.key);
-    const key = t.closest(".slot").dataset.key, i = keys.indexOf(key);
-    if (t.dataset.move) {
-      const j = i + Number(t.dataset.move); if (j < 0 || j >= keys.length) return;
-      [keys[i], keys[j]] = [keys[j], keys[i]]; patch(id, {order: keys});
-    } else {
-      // photos that are on by default are switched off via "excluded", the others on via "included"
-      const ex = new Set(p.slots.filter((s) => s.default_on !== false && !s.included).map((s) => s.key));
-      const inc = new Set(p.slots.filter((s) => s.default_on === false && s.included && !s.locked).map((s) => s.key));
-      const set = p.slots[i].default_on === false ? inc : ex;
-      set.has(key) ? set.delete(key) : set.add(key); patch(id, {excluded: [...ex], included: [...inc]});
-    }
+  if (t.hasAttribute("data-pick")) {
+    if (p.status !== "published" && !busy.has(id) && Date.now() - DRAG.ended > 600) togglePick(p, t.closest(".pick").dataset.key, true);
     return;
   }
   const action = t.dataset.action;
@@ -457,24 +706,38 @@ document.addEventListener("change", (ev) => {
     el.dispatchEvent(new Event("input", {bubbles: true}));
 });
 
-// ---- lightbox
-let LB = {p: null, i: 0, compare: false};
-function openLightbox(p, i) { LB = {p, i: Math.max(0, i), compare: false}; $("#lightbox").hidden = false; drawLightbox(); }
+// ---- lightbox: the listing's photos first, then the ones left out
+let LB = {pid: null, key: null, compare: false};
+const lbList = (p) => [].concat(...splitSlots(p));
+function openLightbox(pid, key) { LB = {pid, key, compare: false}; $("#lightbox").hidden = false; drawLightbox(); }
 function drawLightbox() {
-  const s = LB.p.slots[LB.i]; if (!s) return;
+  const p = byId(LB.pid); if (!p) return;
+  const list = lbList(p), s = list.find((x) => x.key === LB.key) || list[0]; if (!s) return;
+  LB.key = s.key;
+  const count = list.filter((x) => x.included).length, pos = list.indexOf(s) + 1;
   const kind = s.kind === "ai" ? "AI-bild gjord från ditt foto – tryck Jämför för att se ditt foto bredvid" : s.kind === "detail" ? "Närbild från originalfotot" : s.kind === "original" ? "Originalfoto (bara ljuset justerat)" : (s.ai ? "AI-genererad bakgrund – plagget är originalfotot" : "Bytt bakgrund – plagget är originalfotot");
-  $("#lb-cap").textContent = `Bild ${LB.i + 1}/${LB.p.slots.length} · ${kind}${s.label ? " · " + s.label : ""}`;
+  $("#lb-cap").textContent = `${s.included ? `Bild ${pos} av ${count} i annonsen` : "Inte med i annonsen"} · ${kind}${s.label ? " · " + s.label : ""}`;
+  const pick = $("#lb-pick");
+  pick.hidden = p.status === "published";
+  pick.textContent = s.included ? "Ta bort ur annonsen" : "+ Ta med i annonsen";
+  pick.classList.toggle("add", !s.included);
   const canCompare = (s.kind === "styled" || s.kind === "ai") && s.original_url !== s.url;
   $("#lb-compare").hidden = !canCompare;
-  $("#lb-compare").textContent = LB.compare ? "Visa en bild" : "Jämför med original";
+  $("#lb-compare").textContent = LB.compare ? "En bild" : "Jämför";
   const stage = $("#lb-stage"); stage.classList.toggle("compare", LB.compare && canCompare);
   stage.innerHTML = (LB.compare && canCompare)
     ? `<figure><img src="${esc(s.original_url)}" alt=""><figcaption>Originalfoto</figcaption></figure><figure><img src="${esc(s.url)}" alt=""><figcaption>I annonsen</figcaption></figure>`
     : `<figure><img src="${esc(s.url)}" alt=""></figure>`;
 }
 $("#lb-close").onclick = () => $("#lightbox").hidden = true;
-$("#lb-prev").onclick = () => { LB.i = (LB.i - 1 + LB.p.slots.length) % LB.p.slots.length; drawLightbox(); };
-$("#lb-next").onclick = () => { LB.i = (LB.i + 1) % LB.p.slots.length; drawLightbox(); };
+function lbStep(d) {
+  const p = byId(LB.pid); if (!p) return;
+  const list = lbList(p), i = list.findIndex((s) => s.key === LB.key);
+  LB.key = list[(i + d + list.length) % list.length].key; drawLightbox();
+}
+$("#lb-prev").onclick = () => lbStep(-1);
+$("#lb-next").onclick = () => lbStep(1);
+$("#lb-pick").onclick = () => { const p = byId(LB.pid); if (p && p.status !== "published" && !busy.has(p.id)) { togglePick(p, LB.key); drawLightbox(); } };
 $("#lb-compare").onclick = () => { LB.compare = !LB.compare; drawLightbox(); };
 document.addEventListener("keydown", (e) => {
   if ($("#lightbox").hidden) return;
@@ -555,7 +818,7 @@ $("#login-cancel").onclick = async () => { try { await api("POST", "/api/login/c
 // ---- live refresh: new products and prices appear while the page is open
 setInterval(() => {
   const a = document.activeElement;
-  if (document.hidden || busy.size || bulkRunning || LG.open || !$("#lightbox").hidden || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) return;
+  if (document.hidden || busy.size || bulkRunning || LG.open || DRAG.press || DRAG.resizing || !$("#lightbox").hidden || (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName))) return;
   load(false).catch(() => {});
 }, 4000);
 load(true).then(() => { if (S.auth && S.auth.login_running) openLogin(); }).catch((e) => toast(e.message));

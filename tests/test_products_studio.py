@@ -26,11 +26,11 @@ def _product(**kw):
     return p
 
 
-def test_unedited_whole_garment_photo_cannot_be_excluded(monkeypatch):
+def test_unedited_photo_is_in_by_default_but_the_owner_may_leave_it_out(monkeypatch):
     monkeypatch.setattr(products, "settings", lambda: {"default_style": "studio"})
+    assert {s["key"]: s["included"] for s in products.resolve_slots(_product())}["unedited:01-a"]
     slots = products.resolve_slots(_product(excluded=["unedited:01-a"]))
-    unedited = [s for s in slots if s["key"] == "unedited:01-a"]
-    assert unedited and unedited[0]["included"] and unedited[0]["locked"]
+    assert not [s for s in slots if s["key"] == "unedited:01-a"][0]["included"]
 
 
 def test_style_falls_back_per_photo_and_flags_ai(monkeypatch):
@@ -62,7 +62,7 @@ def test_ai_scene_puts_ai_photos_first_and_keeps_one_real_photo(monkeypatch):
     slots = products.resolve_slots(_ai_product())
     assert [s["key"] for s in slots if s["included"]] == ["ai:front", "ai:back", "ai:label", "detail:1", "photo:01-a"]
     real = {s["key"]: s for s in slots if s["kind"] == "original"}
-    assert real["photo:01-a"]["locked"] and not real["photo:02-b"]["included"]
+    assert real["photo:01-a"]["included"] and not real["photo:02-b"]["included"]
     assert slots[0]["original"] == "variants/01-a/original.jpg"  # compared with the owner's own photo
     on = [s["key"] for s in products.resolve_slots(_ai_product(included=["photo:03-c"], excluded=["ai:back"])) if s["included"]]
     assert "photo:03-c" in on and "ai:back" not in on and "photo:01-a" in on
@@ -73,6 +73,19 @@ def test_ai_scene_puts_ai_photos_first_and_keeps_one_real_photo(monkeypatch):
     assert "photo:04-d" in on and "photo:02-b" not in on  # own close-ups no AI photo replaces stay in
 
 
+def test_owner_picks_any_photos_in_any_order(monkeypatch):
+    monkeypatch.setattr(products, "settings", lambda: {"default_style": "studio"})
+    p = _ai_product(excluded=["unedited:01-a"])  # a choice made for the studio photos
+    products.choose_photos(p, on=["photo:02-b", "ai:front"],
+                           off=["photo:01-a", "ai:back", "ai:label", "detail:1", "photo:03-c"])
+    assert [s["key"] for s in products.resolve_slots(p) if s["included"]] == ["photo:02-b", "ai:front"]
+    assert "unedited:01-a" in p["excluded"]
+    with pytest.raises(ValueError):
+        products.choose_photos(p, on=["ai:front", "ai:front"], off=[])
+    with pytest.raises(ValueError):
+        products.choose_photos(p, on=["photo:gone"], off=[])
+
+
 def test_description_says_photos_are_ai_and_decor_is_not_included(monkeypatch):
     from vinted import lister
 
@@ -80,6 +93,9 @@ def test_description_says_photos_are_ai_and_decor_is_not_included(monkeypatch):
     p = _ai_product(listing={"description": "Fin jacka."})
     text = lister.compose_description(p, products.resolve_slots(p))
     assert lister.AI_NOTE in text and lister.PROPS_NOTE in text and lister.PHOTO_NOTE not in text
+    assert lister.UNEDITED_NOTE in text
+    p["excluded"] = ["photo:01-a"]  # the owner took the unedited photo out: the text must not claim it
+    assert lister.UNEDITED_NOTE not in lister.compose_description(p, products.resolve_slots(p))
     assert lister.ai_flag(products.resolve_slots(p))
     q = _ai_product(style="ai-studio", listing={"description": "Fin jacka."},
                     ai_photos=[{"file": "ai/ai-studio/front.jpg", "scene": "ai-studio", "role": "front"}])

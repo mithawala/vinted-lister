@@ -32,14 +32,9 @@ _HEADER = (
     "|---|---------|-------|------|-----------|--------|-------|--------|-------|--------|\n"
 )
 
-PHOTO_NOTE = (
-    "Bakgrunden är bytt i bilderna för tydlighetens skull – själva plagget är inte retuscherat, "
-    "och ett oredigerat originalfoto finns med bland bilderna."
-)
-AI_NOTE = (
-    "Produktbilderna är AI-genererade utifrån mina egna foton av just det här plagget. "
-    "Ett oredigerat foto finns också med bland bilderna."
-)
+PHOTO_NOTE = "Bakgrunden är bytt i bilderna för tydlighetens skull – själva plagget är inte retuscherat."
+AI_NOTE = "Produktbilderna är AI-genererade utifrån mina egna foton av just det här plagget."
+UNEDITED_NOTE = "Ett oredigerat foto av plagget finns också med bland bilderna."
 PROPS_NOTE = "Dekoren på bilderna ingår inte."
 
 
@@ -108,6 +103,7 @@ def compose_description(product: dict[str, Any], slots: Optional[list[dict[str, 
     if (cfg.get("description_footer") or "").strip():
         parts.append(cfg["description_footer"].strip())
     slots = slots if slots is not None else products.listing_files(product)
+    slots = [s for s in slots if s.get("included", True)]
     ai = [s for s in slots if s["kind"] == "ai"]
     notes = []
     if cfg.get("photo_note", True):
@@ -115,6 +111,8 @@ def compose_description(product: dict[str, Any], slots: Optional[list[dict[str, 
             notes.append(AI_NOTE)
         elif any(s["kind"] == "styled" for s in slots):
             notes.append(PHOTO_NOTE)
+        if notes and any(s["kind"] == "original" and s["role"] in products.CUTOUT_ROLES for s in slots):
+            notes.append(UNEDITED_NOTE)  # only while the owner keeps such a photo in the listing
     if any(aiph.SCENES.get(s["style"], {}).get("props") for s in ai):
         notes.append(PROPS_NOTE)
     parts.append(" ".join(notes))

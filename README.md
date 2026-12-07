@@ -23,10 +23,11 @@ publish.
    flaws help.
 2. Tell the agent, e.g. *"lägg upp dem som utkast"* / *"list these as drafts"*.
 3. Open the studio at <http://127.0.0.1:8765/> (works on a phone too). Pick the
-   environment for the AI photos (or a studio look per garment), and check the
-   title, price, package size and text. Then press **Spara som utkast på
-   Vinted** or **Publicera direkt**, or **Spara alla som utkast** for the whole
-   batch. Or just tell the agent to publish.
+   environment for the AI photos (or a studio look per garment). Tap photos to
+   add them to the listing or take them out, and drag them into the order you
+   want (photo 1 is the cover). Check the title, price, package size and text.
+   Then press **Spara som utkast på Vinted** or **Publicera direkt**, or **Spara
+   alla som utkast** for the whole batch. Or just tell the agent to publish.
 
 The agent's full workflow lives in
 [.github/skills/vinted-lister/SKILL.md](.github/skills/vinted-lister/SKILL.md).
@@ -70,7 +71,8 @@ Whichever photos you use:
 
 - **Flaws get close-ups** cropped straight from the original photo, and the
   description names them.
-- **Every listing keeps an unedited photo** of the whole garment. By default
+- **Every listing starts with an unedited photo** of the whole garment (you
+  choose the photos freely in the studio, so you can take it out). By default
   the description also says how the photos were made (backgrounds swapped, or
   AI-made from the seller's own photos), and decor in AI photos is always noted
   as not included.
@@ -184,7 +186,7 @@ products/    one folder per garment: originals, variants, close-ups, QA, product
 vinted/      the Python package
   photos.py    cut-out, backdrops, global correction, close-ups, contact sheets
   aiphotos.py  environments and prompts for the AI product photos
-  products.py  product folders, photo order, the "always one unedited photo" rule
+  products.py  product folders, photo choice and order per listing
   studio.py    local review server (web/index.html)
   lister.py    price, draft, publish
   client.py    Vinted web API (curl_cffi with Chrome TLS fingerprint)

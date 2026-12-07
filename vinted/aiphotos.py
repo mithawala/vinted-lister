@@ -10,10 +10,10 @@ the results as ``products/<id>/ai/<scene>/front.jpg``, ``back.jpg`` and
 What keeps them honest (see the skill): the prompt asks for the garment
 exactly as photographed - colours, panels, text, wear and flaws - with nothing
 added, removed or fixed, and the agent compares every image with the original
-before importing it. Listings with AI photos always keep an unedited photo of
-the whole garment and the close-ups of flaws. By default they are also flagged
-``ai_photo`` on Vinted and say so in the description; the owner can turn that
-off in the studio settings.
+before importing it. Listings with AI photos start with an unedited photo of
+the whole garment and the close-ups of flaws (the owner chooses the photos in
+the studio). By default they are also flagged ``ai_photo`` on Vinted and say so
+in the description; the owner can turn that off in the studio settings.
 """
 
 from __future__ import annotations
