@@ -306,7 +306,7 @@ function card(p) {
     ? `<p class="ai-note">Inga AI-bilder i miljön <b>${esc(A.label)}</b> för plagget än – studiofotona visas så länge. Skriv <b>kör</b> till Copilot i chatten.</p>`
     : A.missing.length ? `<p class="ai-note">AI-bild saknas för: ${esc(A.missing.join(", "))}. Skriv <b>kör</b> till Copilot i chatten.</p>` : "";
   const hint = p.slots.some((s) => s.kind === "ai" && s.included)
-    ? "AI-bilderna är gjorda från dina foton och märks som AI på Vinted. Ett oredigerat foto och närbilder på defekter följer alltid med. Tryck på en bild för att jämföra med ditt foto."
+    ? `AI-bilderna är gjorda från dina foton${(S.settings || {}).ai_flag === false ? "" : " och märks som AI på Vinted"}. Ett oredigerat foto och närbilder på defekter följer alltid med. Tryck på en bild för att jämföra med ditt foto.`
     : "Plagget är aldrig retuscherat. Minst ett oredigerat originalfoto följer alltid med. Tryck på en bild för att jämföra med originalet.";
   return `<article class="card" data-id="${esc(p.id)}">
     <header class="card-head"><span class="num">#${esc(p.id.split("-")[0])}</span><h2>${esc(L.title || p.id)}</h2>${statusChip}</header>
@@ -347,6 +347,7 @@ function renderSettings() {
   $("#settings").innerHTML = `
     <div class="field"><label for="set-style">Standardstil (gäller plagg där du inte valt egen stil)</label><select id="set-style" data-setting="default_style">${opts}</select></div>
     <div class="field"><label><input type="checkbox" data-setting="photo_note" ${st.photo_note === false ? "" : "checked"}>Skriv i beskrivningen hur bilderna är gjorda (AI-bilder eller bytt bakgrund)</label></div>
+    <div class="field"><label><input type="checkbox" data-setting="ai_flag" ${st.ai_flag === false ? "" : "checked"}>Markera annonser med AI-bilder som AI-genererade på Vinted (Vinted rekommenderar det, men det är frivilligt)</label></div>
     <div class="field"><label for="set-footer">Fast text sist i varje beskrivning (t.ex. "Rökfritt hem. Samfraktar gärna!")</label><textarea id="set-footer" data-setting="description_footer" style="min-height:70px">${esc(st.description_footer || "")}</textarea></div>`;
 }
 

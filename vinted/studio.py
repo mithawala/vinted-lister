@@ -417,7 +417,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self._body()
             if parts == ["api", "settings"]:
-                allowed = {k: body[k] for k in ("default_style", "description_footer", "photo_note") if k in body}
+                allowed = {k: body[k] for k in ("default_style", "description_footer", "photo_note", "ai_flag") if k in body}
+                for k in ("photo_note", "ai_flag"):
+                    if k in allowed:
+                        allowed[k] = bool(allowed[k])
                 if "default_style" in allowed and not _known_style(allowed["default_style"]):
                     raise ValueError("okänd stil")
                 return self._json(200, {"settings": products.save_settings(allowed)})

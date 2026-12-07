@@ -80,10 +80,22 @@ def test_description_says_photos_are_ai_and_decor_is_not_included(monkeypatch):
     p = _ai_product(listing={"description": "Fin jacka."})
     text = lister.compose_description(p, products.resolve_slots(p))
     assert lister.AI_NOTE in text and lister.PROPS_NOTE in text and lister.PHOTO_NOTE not in text
+    assert lister.ai_flag(products.resolve_slots(p))
     q = _ai_product(style="ai-studio", listing={"description": "Fin jacka."},
                     ai_photos=[{"file": "ai/ai-studio/front.jpg", "scene": "ai-studio", "role": "front"}])
     text = lister.compose_description(q, products.resolve_slots(q))
     assert lister.AI_NOTE in text and lister.PROPS_NOTE not in text
+
+
+def test_owner_can_turn_off_the_ai_marking(monkeypatch):
+    from vinted import lister
+
+    monkeypatch.setattr(products, "settings",
+                        lambda: {"default_style": "studio", "photo_note": False, "ai_flag": False})
+    p = _ai_product(listing={"description": "Fin jacka."})
+    slots = products.resolve_slots(p)
+    assert lister.compose_description(p, slots) == "Fin jacka.\n\n" + lister.PROPS_NOTE
+    assert not lister.ai_flag(slots)
 
 
 def test_ai_photo_import_is_tagged_and_replaces_the_old_one(tmp_path, monkeypatch):

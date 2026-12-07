@@ -40,7 +40,7 @@ AI_NOTE = (
     "Produktbilderna är AI-genererade utifrån mina egna foton av just det här plagget. "
     "Ett oredigerat foto finns också med bland bilderna."
 )
-PROPS_NOTE = "Växter och accessoarer på bilderna är bara dekor och ingår inte."
+PROPS_NOTE = "Dekoren på bilderna ingår inte."
 
 
 def _log_row(num: str, product: str, brand: str, size: str, condition: str, colour: str,
@@ -102,20 +102,29 @@ def ensure_ids(product: dict[str, Any], rv: Resolver) -> list[str]:
 
 def compose_description(product: dict[str, Any], slots: Optional[list[dict[str, Any]]] = None) -> str:
     """The description as posted: the text + optional footer + a note on how the photos were made
-    (AI photos, and their decor, or swapped backdrops)."""
+    (AI photos or swapped backdrops; the owner can turn it off) + that decor in AI photos is not included."""
     cfg = products.settings()
     parts = [(product["listing"].get("description") or "").strip()]
     if (cfg.get("description_footer") or "").strip():
         parts.append(cfg["description_footer"].strip())
     slots = slots if slots is not None else products.listing_files(product)
+    ai = [s for s in slots if s["kind"] == "ai"]
+    notes = []
     if cfg.get("photo_note", True):
-        ai = [s for s in slots if s["kind"] == "ai"]
         if ai:
-            props = any(aiph.SCENES.get(s["style"], {}).get("props") for s in ai)
-            parts.append(AI_NOTE + (" " + PROPS_NOTE if props else ""))
+            notes.append(AI_NOTE)
         elif any(s["kind"] == "styled" for s in slots):
-            parts.append(PHOTO_NOTE)
+            notes.append(PHOTO_NOTE)
+    if any(aiph.SCENES.get(s["style"], {}).get("props") for s in ai):
+        notes.append(PROPS_NOTE)
+    parts.append(" ".join(notes))
     return "\n\n".join(p for p in parts if p)
+
+
+def ai_flag(slots: list[dict[str, Any]]) -> bool:
+    """Tick Vinted's "AI-generated photos" box? Yes for AI photos or backdrops, unless the owner turned
+    it off in the studio settings (Vinted recommends the box but does not require it)."""
+    return any(s["ai"] for s in slots) and products.settings().get("ai_flag", True) is not False
 
 
 def _amount(v: Any) -> Optional[float]:
@@ -232,7 +241,7 @@ def upload_product(product: dict[str, Any], publish: bool = False,
         price = L["price"] = rule if rule is not None else pricing.pick_price(L["price_band"])
     if not price:
         raise VintedError("inget pris - sätt ett pris i studion")
-    ai = any(s["ai"] for s in slots)
+    ai = ai_flag(slots)
     m = L.get("measurements") or {}
     draft = build_draft(
         temp_uuid=sid,

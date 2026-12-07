@@ -70,11 +70,14 @@ Whichever photos you use:
 
 - **Flaws get close-ups** cropped straight from the original photo, and the
   description names them.
-- **Every listing keeps an unedited photo** of the whole garment, and the
-  description says how the photos were made (backgrounds swapped, or AI made
-  from the seller's own photos, with plants and accessories only decor).
-- Listings with any AI image are **flagged as AI photos on Vinted**, and the
-  files carry the IPTC AI tag ("composite with AI" for backdrops,
+- **Every listing keeps an unedited photo** of the whole garment. By default
+  the description also says how the photos were made (backgrounds swapped, or
+  AI-made from the seller's own photos), and decor in AI photos is always noted
+  as not included.
+- By default, listings with any AI image are **flagged as AI photos on
+  Vinted**. Vinted recommends the flag but doesn't require it, so you can turn
+  it and the line in the description off in **Inställningar**. The files
+  always carry the IPTC AI tag ("composite with AI" for backdrops,
   "trained algorithmic media" for AI product photos).
 - **No camera metadata** (GPS!) is uploaded.
 
@@ -169,8 +172,9 @@ Vinted's recommendation.
 
 In `.env`: `VINTED_DOMAIN` (default `se`), `VINTED_PRICE_STRATEGY`,
 `VINTED_PRICE_ROUND`, `VINTED_BROWSER` (browser for `vinted login`). In the
-studio's **Inställningar**: default style, the photo note, and a fixed footer
-for every description (e.g. "Rökfritt hem. Samfraktar gärna!").
+studio's **Inställningar**: default style, the photo note, whether listings
+with AI images are flagged as AI on Vinted, and a fixed footer for every
+description (e.g. "Rökfritt hem. Samfraktar gärna!").
 
 ## How it works
 

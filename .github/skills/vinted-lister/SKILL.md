@@ -34,8 +34,10 @@ Buyers must get exactly what the photos show.
      Check every image against the photo before importing it; regenerate or
      drop anything that differs. Never make AI versions of flaw close-ups.
 
-   Listings with any AI image are flagged `ai_photo` on Vinted, and the files
-   carry the IPTC AI tag.
+   By default, listings with any AI image are flagged `ai_photo` on Vinted.
+   Vinted recommends the flag but doesn't require it, so the owner can turn it
+   off in the studio's Inställningar (`ai_flag`); respect that. The files
+   always carry the IPTC AI tag.
 2. **Every visible flaw is disclosed**: list it in `defects`, say it plainly in
    the description, and add a close-up via `details` (box around the flaw).
    Look specifically for: pilling (noppor), stains (fläckar), marks, discolouring
@@ -50,9 +52,10 @@ Buyers must get exactly what the photos show.
    if the owner gives them; never claim "rökfritt hem", "djurfritt" etc. - that
    belongs in the owner's footer setting in the studio.
 5. At least one **unedited** photo of the whole garment is always in the
-   listing (enforced by the code), and the description gets a one-line note on
-   how the photos were made (backgrounds swapped, or AI-made from the owner's
-   photos of this garment, with decor not included).
+   listing (enforced by the code). By default the description gets a one-line
+   note on how the photos were made (backgrounds swapped, or AI-made from the
+   owner's photos of this garment); the owner can turn it off (`photo_note`).
+   Decor in AI photos is always noted as not included.
 6. Check every cut-out on the product's `qa/sheet.jpg` before showing it to the
    owner (step 5). If a cut-out lost part of the garment, use the original.
 

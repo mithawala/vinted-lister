@@ -18,8 +18,8 @@ What it never does (these rules keep the photos truthful):
 
 Backdrop plates in ``assets/backdrops`` are AI-generated *empty* surfaces; only
 the background is generated, never the garment. Photos that use them are
-tagged as AI composites (IPTC DigitalSourceType in XMP, and ``ai_photo`` on
-Vinted) so buyers are told.
+tagged as AI composites (IPTC DigitalSourceType in XMP, and by default
+``ai_photo`` on Vinted).
 
 AI product photos - the whole picture made by an image model from the owner's
 photo - are a separate thing, see ``aiphotos.py``.
