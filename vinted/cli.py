@@ -395,17 +395,37 @@ def cmd_import_live(a) -> None:
         print(f"{p['id']}: {len(p['photos'])} photo(s) from {p['vinted']['url']}")
 
 
-def cmd_live_photos(a) -> None:
-    from . import lister
+def cmd_update_live(a) -> None:
+    from . import lister, products
 
     c = _client()
-    for product in _refs(a.products, ("live",) if a.products == ["all"] else None):
+    if a.products == ["all"]:  # waiting for new photos, or edited in the studio
+        todo = [p for p in products.all_products()
+                if products.on_vinted(p) and (p.get("status") == "live" or p.get("dirty"))]
+    else:
+        todo = _refs(a.products)
+    for product in todo:
         try:
-            lister.update_live_photos(product, client=c)
+            lister.update_live(product, client=c)
         except (VintedError, FileNotFoundError) as e:
             print(f"{product['id']}: FAILED {e}")
             continue
-        print(f"{product['id']}: {product['vinted'].get('photos')} new photo(s) -> {product['vinted'].get('url')}")
+        print(f"{product['id']}: updated -> {product['vinted'].get('url')}")
+
+
+def cmd_sync_live(a) -> None:
+    from . import lister, products
+
+    c = _client()
+    todo = [p for p in products.all_products() if products.on_vinted(p)] if a.products == ["all"] else _refs(a.products)
+    for product in todo:
+        try:
+            lister.sync_live(product, client=c)
+        except VintedError as e:
+            print(f"{product['id']}: FAILED {e}")
+            continue
+        pending = products.pending_changes(product)
+        print(f"{product['id']}: {product['status']}{' - not sent yet: ' + ', '.join(pending) if pending else ''}")
 
 
 def cmd_delete_draft(a) -> None:
@@ -624,10 +644,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_upload)
     sp = sub.add_parser("publish", help="publish product drafts ('all' = every draft) or a Vinted draft id")
     sp.add_argument("refs", nargs="+"); sp.set_defaults(func=cmd_publish)
-    sp = sub.add_parser("import-live", help="bring published listings into the studio for new photos (nothing else changes)")
+    sp = sub.add_parser("import-live", help="bring published listings into the studio (new photos, edits)")
     sp.add_argument("items", nargs="+", help="item ids or links"); sp.set_defaults(func=cmd_import_live)
-    sp = sub.add_parser("live-photos", help="swap the photos of imported live listings for the ones chosen ('all' = every one)")
-    sp.add_argument("products", nargs="+"); sp.set_defaults(func=cmd_live_photos)
+    sp = sub.add_parser("update-live", aliases=["live-photos"],
+                        help="send new photos and studio edits to listings on Vinted ('all' = every one waiting)")
+    sp.add_argument("products", nargs="+"); sp.set_defaults(func=cmd_update_live)
+    sp = sub.add_parser("sync-live", help="read listings back from Vinted after editing them there ('all')")
+    sp.add_argument("products", nargs="+"); sp.set_defaults(func=cmd_sync_live)
     sub.add_parser("drafts", help="list the drafts on your Vinted account").set_defaults(func=cmd_drafts)
     sp = sub.add_parser("delete-draft", help="delete a draft on Vinted")
     sp.add_argument("draft_id", type=int); sp.set_defaults(func=cmd_delete_draft)

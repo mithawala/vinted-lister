@@ -229,7 +229,7 @@ it, and drag photos to change the order (on the phone: hold, then drag). The
 magnifier shows a photo large and compares it with the original. On a wide
 screen they can drag the line between photos and text sideways. They can pick a
 style (AI environment, studio colours or AI backdrops), and edit the title,
-price, condition, package size and description, then press **Spara som utkast
+price, condition, size, package size and description, then press **Spara som utkast
 på Vinted** or **Publicera direkt**. The top bar has **Spara alla N som
 utkast** (also updates changed drafts) and **Publicera alla utkast**.
 Everything autosaves to `product.json`. If the session is missing,
@@ -244,30 +244,46 @@ review, go to step 8.
 Report the Vinted links. Drafts also appear among the owner's drafts in the
 Vinted app, where they can publish them too.
 
-### 9. New photos for listings that are already published
+### 9. Listings that are already on Vinted: new photos and edits
 When the owner shares links to their own published listings and wants better
 photos:
 
 1. `vinted import-live <links or ids>` downloads each listing's photos and
    makes a product with status `live`. The downloads are also kept in
-   `source/` as a backup. Title, text, price and the rest are kept as they are
-   on Vinted.
+   `source/` as a backup. The card shows the listing's fields as they are on
+   Vinted.
 2. Set each photo's `role` (front/back/label) and `pose` (`hanging`/`flat`) in
    `products/<id>/product.json`, then run `vinted photos <id>`.
 3. Make the AI photos as in step 5b.
 4. The owner approves in the studio. Live cards say **Publicerad – nya bilder
-   att godkänna** and the text fields are locked. The owner picks and orders
-   the photos, then presses **Byt bilderna i annonsen** (or **Byt bilderna i
-   alla N annonser** at the top). If the owner says so, run `vinted
-   live-photos <id|all>` instead.
+   att godkänna**. The owner picks and orders the photos, then presses **Byt
+   bilderna i annonsen** (or **Byt bilderna i alla N annonser** at the top).
+   If the owner says so, run `vinted update-live <id|all>` instead.
+
+Every listing on Vinted can be edited in the studio afterwards, whether it was
+imported or published from the studio: title, price, condition, size, package
+size, description and the photos. Edits are saved in the studio only. The card
+lists them ("Ändrat här: titel, pris") and offers **Spara ändringarna på
+Vinted** or **Ångra ändringarna**. Nothing reaches Vinted before the owner
+presses the button. **Hämta från Vinted** reads a listing back after the owner
+edited it on Vinted directly (`vinted sync-live <id|all>`).
 
 A published listing can't become a draft without being taken down, so the
-studio is where the owner approves. The swap builds the edit from the listing
-as it is on Vinted now and changes only the photos. The AI flag stays as it
-was unless the owner's setting turns it on, and no note is added to the
-description. Afterwards it reads the listing back and checks that the photos
-are the chosen ones and that every other field is unchanged. The product then
-becomes `published`. Never swap photos before the owner says so.
+studio is where the owner approves. An update is built from the listing as it
+is on Vinted now, plus the new photos and the fields edited here. Edits the
+owner made directly on Vinted stay. The AI flag stays as it was unless the
+owner's setting turns it on, and no note is added to the description.
+Afterwards the update reads the listing back and checks it. The photos must be
+the same number as chosen, with none of the old ones left; Vinted gives
+attached photos new ids. The edited fields must be as sent, and everything else
+unchanged.
+
+Vinted refuses any edit of a listing whose size comes from an older size list
+("Fyll i storlek för att fortsätta"). Shirts listed with 2436/2437 ("M"/"L")
+now need 208/209. The update moves such a size to the one with the same label
+in the category. If no size has that label, it stops before uploading anything
+and the owner picks a size in the studio. Never send anything to a published
+listing before the owner says so.
 
 ## Writing the listing (Swedish for vinted.se)
 
@@ -295,8 +311,9 @@ vinted price <id|all> [--force]           Vinted's recommended price + similar s
 vinted studio [--port 8765]               local review page
 vinted upload <id|all> [--publish]        create/update drafts (or publish)
 vinted publish <id|all|draft-id>          publish drafts
-vinted import-live <links|ids>            published listings -> studio, for new photos only
-vinted live-photos <id|all>               swap the photos of those listings (after the owner's OK)
+vinted import-live <links|ids>            published listings -> studio (new photos, edits)
+vinted update-live <id|all>               send new photos + studio edits to them (after the owner's OK)
+vinted sync-live <id|all>                 read them back after the owner edited them on Vinted
 vinted drafts | delete-draft <id>         drafts on the account
 vinted catalogs|brands|colors|sizes|attributes|conditions   lookups
 vinted draft ...                          one-off draft straight from photos (legacy)

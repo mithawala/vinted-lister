@@ -144,6 +144,7 @@ details.sold{font-size:13px;margin-bottom:12px}details.sold ul{margin:6px 0 0;pa
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .btn:disabled{opacity:.55;cursor:progress}
 .save-state{font-size:12px;color:var(--muted);margin:8px 0 0;min-height:1em}
+.pending{font-size:13px;background:var(--amber-bg);color:var(--amber);border-radius:10px;padding:7px 10px;margin:4px 0 10px}
 .error{background:var(--red-bg);color:var(--red);border-radius:10px;padding:8px 10px;font-size:13px;margin:8px 0 0;white-space:pre-wrap}
 .notes{font-size:12.5px;color:var(--muted);margin:0 0 12px}
 .lightbox{position:fixed;inset:0;background:rgba(15,15,14,.94);z-index:20;display:flex;flex-direction:column}
@@ -217,6 +218,11 @@ async function api(method, url, body) {
 }
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.hidden = false; clearTimeout(timers.toast); timers.toast = setTimeout(() => t.hidden = true, 4200); }
 const byId = (id) => S.products.find((p) => p.id === id);
+// live listings waiting for new photos are reviewed with the new garments
+const tabOf = (p) => p.status === "live" ? "review" : p.status;
+// on Vinted already: edits are kept here until the owner sends them to the listing
+const onVinted = (p) => (p.status === "live" || p.status === "published") && !!(p.vinted || {}).item_id;
+const locked = (p) => p.status === "published" && !onVinted(p);
 
 async function load(force) {
   for (let i = 0; i < 5; i++) {
@@ -233,11 +239,10 @@ async function load(force) {
 
 function render() {
   const counts = {review: 0, draft: 0, published: 0};
-  // live listings waiting for new photos are reviewed with the new garments
-  S.products.forEach((p) => { const k = p.status === "live" ? "review" : p.status; counts[k] = (counts[k] || 0) + 1; });
+  S.products.forEach((p) => { const k = tabOf(p); counts[k] = (counts[k] || 0) + 1; });
   const tabs = [["review", "Att granska"], ["draft", "Utkast"], ["published", "Publicerade"], ["all", "Alla"]];
   $("#tabs").innerHTML = tabs.map(([k, l]) => `<button class="tab" role="tab" data-tab="${k}" aria-selected="${tab === k}">${l} (${k === "all" ? S.products.length : counts[k] || 0})</button>`).join("");
-  const items = S.products.filter((p) => tab === "all" || p.status === tab || (tab === "review" && p.status === "live"));
+  const items = S.products.filter((p) => tab === "all" || tabOf(p) === tab);
   $("#list").innerHTML = items.length ? items.map(card).join("") :
     `<p class="empty">${S.products.length ? "Inget här just nu." : "Inga plagg ännu – lägg bilder i <b>inbox</b> och be Copilot att köra."}</p>`;
   renderAuth();
@@ -273,32 +278,38 @@ function renderAuth() {
 let bulkRunning = false;
 // "Spara" covers garments in review and drafts changed since they were saved (e.g. new AI photos)
 const toSave = () => S.products.filter((p) => p.status === "review" || (p.status === "draft" && p.dirty));
+// listings on Vinted waiting for their new photos, or changed here
+const toUpdate = () => S.products.filter((p) => onVinted(p) && (p.status === "live" || p.dirty));
 function renderBulk() {
   const A = S.auth || {}, el = $("#bulk");
   const review = S.products.filter((p) => p.status === "review");
   const save = toSave(), changed = save.length - review.length;
   const drafts = S.products.filter((p) => p.status === "draft");
-  const live = S.products.filter((p) => p.status === "live");
-  if (!A.logged_in || (!save.length && !drafts.length && !live.length)) { el.hidden = true; return; }
+  const upd = toUpdate(), onlyPhotos = upd.every((p) => p.status === "live" && !(p.pending || []).length);
+  const ann = (n) => n === 1 ? "1 publicerad annons" : `${n} publicerade annonser`;
+  if (!A.logged_in || (!save.length && !drafts.length && !upd.length)) { el.hidden = true; return; }
   el.hidden = false;
   const missing = review.filter((p) => !p.listing.price).length;
   const info = bulkRunning ? "Arbetar…" : A.pricing ? `Hämtar Vinteds pris (${missing} kvar)…`
     : review.length ? `${review.length} plagg att granska` : changed ? `${changed} utkast är ändrade`
-    : live.length ? `${live.length} publicerade annonser med nya bilder att godkänna` : `${drafts.length} utkast på Vinted`;
+    : upd.length ? `${ann(upd.length)} med ${onlyPhotos ? "nya bilder att godkänna" : "ändringar att skicka"}`
+    : `${drafts.length} utkast på Vinted`;
   const saveLabel = !review.length ? `Uppdatera ${changed} utkast` : changed ? `Spara alla ${save.length} som utkast` : `Spara alla ${review.length} som utkast`;
+  const updLabel = upd.length === 1 ? (onlyPhotos ? "Byt bilderna i annonsen" : "Uppdatera annonsen på Vinted")
+    : onlyPhotos ? `Byt bilderna i alla ${upd.length} annonser` : `Uppdatera ${upd.length} annonser på Vinted`;
   el.innerHTML = `<span>${info}</span><span>` +
     (save.length ? `<button class="btn primary" data-bulk="draft" ${bulkRunning ? "disabled" : ""}>${saveLabel}</button> ` : "") +
-    (live.length ? `<button class="btn primary" data-bulk="photos" ${bulkRunning ? "disabled" : ""}>Byt bilderna i alla ${live.length} annonser</button> ` : "") +
+    (upd.length ? `<button class="btn primary" data-bulk="update" ${bulkRunning ? "disabled" : ""}>${updLabel}</button> ` : "") +
     (drafts.length ? `<button class="btn" data-bulk="publish" ${bulkRunning ? "disabled" : ""}>Publicera alla ${drafts.length} utkast</button>` : "") + `</span>`;
 }
 
 const BULK = {draft: ["Sparar utkast", "sparade som utkast"], publish: ["Publicerar", "publicerade"],
-              photos: ["Byter bilder", "har fått nya bilder"]};
+              update: ["Uppdaterar", "uppdaterade på Vinted"]};
 async function runBulk(action) {
-  const list = action === "draft" ? toSave() : S.products.filter((p) => p.status === (action === "photos" ? "live" : "draft"));
+  const list = action === "draft" ? toSave() : action === "update" ? toUpdate() : S.products.filter((p) => p.status === "draft");
   if (!list.length) return;
   if (action === "publish" && !confirm(`Publicera ${list.length} annonser på Vinted nu? De blir synliga för alla direkt.`)) return;
-  if (action === "photos" && !confirm(`Byt bilderna i ${list.length} publicerade annonser nu? Titel, text, pris och allt annat lämnas som det är.`)) return;
+  if (action === "update" && !confirm(`Uppdatera ${list.length === 1 ? "den publicerade annonsen" : `${list.length} publicerade annonser`} nu? Bara de nya bilderna och det du ändrat här skickas – allt annat lämnas som det är.`)) return;
   bulkRunning = true; renderBulk();
   let ok = 0;
   for (const [i, p] of list.entries()) {
@@ -342,14 +353,26 @@ function picks(p, ro) {
   return `<ol class="picks">${on.map(tile).join("")}${divider}${ro ? "" : off.map(tile).join("")}</ol>`;
 }
 
+// The size menu: the sizes Vinted offers in the garment's category (fetched by the studio).
+function sizeField(p, dis) {
+  const L = p.listing || {}, opts = (S.sizes || {})[String(L.catalog_id)] || [];
+  if (!opts.length) return "";  // not fetched yet, or the category has no sizes: shown with the facts
+  const norm = (s) => String(s ?? "").trim().toLowerCase();
+  // an id from an older size list Vinted no longer uses shows as the size with the same label
+  const cur = opts.find((o) => o.id === L.size_id) || opts.find((o) => norm(o.title) === norm(L.size));
+  const head = cur ? "" : `<option value="" selected disabled>${esc(L.size ? `${L.size} – välj storlek` : "Välj storlek")}</option>`;
+  return `<div class="field"><label for="s-${esc(p.id)}">Storlek</label><select id="s-${esc(p.id)}" data-field="size_id" ${dis}>${head}${
+    opts.map((o) => `<option value="${o.id}" ${cur && o.id === cur.id ? "selected" : ""}>${esc(o.title)}</option>`).join("")}</select></div>`;
+}
+
 function card(p) {
   const L = p.listing || {};
-  const ro = p.status === "published";
+  const ro = locked(p), live = onVinted(p), pending = p.pending || [];
   const [on, off] = splitSlots(p);
   const statusChip = `<span class="chip st-${p.status}">${STATUS[p.status] || p.status}</span>` + (p.dirty ? ` <span class="chip st-dirty">Ändrad – ej uppdaterad på Vinted</span>` : "");
   const styles = p.styles.map((s) => `<button class="style-chip" data-style="${esc(s.key)}" aria-pressed="${s.key === p.style}">
       <img loading="lazy" src="${esc(s.thumb)}" alt=""><span>${esc(s.label)}</span>${s.kind === "ai" ? "<em>AI-bild</em>" : s.ai ? "<em>AI-bakgrund</em>" : ""}</button>`).join("");
-  const help = ro ? "Annonsen är publicerad – bilderna ändrar du på Vinted."
+  const help = ro ? "Annonsen är publicerad – ändra den på Vinted."
     : `Tryck på en bild för att ta med eller ta bort den. ${COARSE ? "Håll inne en bild och dra" : "Dra en bild"} för att flytta den – bild 1 blir omslaget.`;
   const warn = ro ? [] : [
     !on.length && "Välj minst en bild – annonsen behöver bilder.",
@@ -367,16 +390,22 @@ function card(p) {
   const conds = S.conditions.map((c) => `<option value="${c.key}" ${c.key === L.condition ? "selected" : ""}>${esc(c.label)}</option>`).join("");
   const pkg = L.package_size || "medium";
   const pkgs = (S.packages || []).map((c) => `<option value="${c.key}" ${c.key === pkg ? "selected" : ""}>${esc(c.label)}</option>`).join("");
-  const facts = [["Märke", L.brand], ["Storlek", L.size], ["Kategori", L.category_path || L.category], ["Färg", (L.colors || []).join(", ")], ["Material", (L.materials || []).join(", ")]]
-    .filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
   const V = p.vinted || {};
   const isBusy = busy.has(p.id);
+  const dis = ro || isBusy ? "disabled" : "";
+  const sizeHtml = sizeField(p, dis);
+  const facts = [["Märke", L.brand], ["Storlek", sizeHtml ? "" : L.size], ["Kategori", L.category_path || L.category], ["Färg", (L.colors || []).join(", ")], ["Material", (L.materials || []).join(", ")]]
+    .filter(([, v]) => v).map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+  const btn = (action, label, primary) => `<button class="btn${primary ? " primary" : ""}" data-action="${action}" ${isBusy ? "disabled" : ""}>${label}</button>`;
+  const viewBtn = (primary) => `<a class="btn${primary ? " primary" : ""}" href="${esc(V.url)}" target="_blank" rel="noopener">Visa annonsen ↗</a>`;
   let actions;
   if (p.status === "published") {
-    actions = `<a class="btn primary" href="${esc(V.url)}" target="_blank" rel="noopener">Visa annonsen ↗</a>`;
+    actions = !live ? viewBtn(true)
+      : p.dirty ? btn("update", "Spara ändringarna på Vinted", true) + btn("revert", "Ångra ändringarna") + viewBtn()
+      : viewBtn(true) + btn("sync", "Hämta från Vinted");
   } else if (p.status === "live") {
-    actions = `<button class="btn primary" data-action="photos" ${isBusy ? "disabled" : ""}>Byt bilderna i annonsen</button>
-      <a class="btn" href="${esc(V.url)}" target="_blank" rel="noopener">Visa annonsen ↗</a>`;
+    actions = btn("update", pending.length ? "Byt bilderna och spara ändringarna" : "Byt bilderna i annonsen", true) +
+      (pending.length ? btn("revert", "Ångra ändringarna") : "") + viewBtn();
   } else if (p.status === "draft") {
     actions = (p.dirty ? `<button class="btn" data-action="draft" ${isBusy ? "disabled" : ""}>Uppdatera utkastet</button>` : "") +
       `<button class="btn primary" data-action="publish" ${isBusy ? "disabled" : ""}>Publicera</button>
@@ -385,7 +414,8 @@ function card(p) {
     actions = `<button class="btn primary" data-action="draft" ${isBusy ? "disabled" : ""}>Spara som utkast på Vinted</button>
       <button class="btn" data-action="publish" ${isBusy ? "disabled" : ""}>Publicera direkt</button>`;
   }
-  const dis = ro || p.status === "live" ? "disabled" : "";  // a live listing only gets new photos here
+  const pendingHtml = live && pending.length
+    ? `<p class="pending">Ändrat här: <b>${esc(pending.join(", "))}</b>. Det skickas till annonsen när du trycker på knappen – inget annat ändras.</p>` : "";
   const A = p.ai_scene;
   const aiNote = !A || p.status === "published" ? "" : !A.active
     ? `<p class="ai-note">Inga AI-bilder i miljön <b>${esc(A.label)}</b> för plagget än – studiofotona visas så länge. Skriv <b>kör</b> till Copilot i chatten.</p>`
@@ -417,12 +447,14 @@ function card(p) {
           <div class="field"><label for="p-${esc(p.id)}">Pris (kr)</label><input id="p-${esc(p.id)}" data-field="price" type="number" inputmode="numeric" min="1" step="1" value="${L.price ?? ""}" ${dis}></div>
           <div class="field"><label for="c-${esc(p.id)}">Skick</label><select id="c-${esc(p.id)}" data-field="condition" ${dis}>${conds}</select></div>
         </div>
-        <div class="field"><label for="k-${esc(p.id)}">Paketstorlek (köparen betalar frakten)</label><select id="k-${esc(p.id)}" data-field="package_size" ${dis}>${pkgs}</select></div>
+        ${sizeHtml ? `<div class="row">${sizeHtml}<div class="field"><label for="k-${esc(p.id)}" title="Köparen betalar frakten">Paketstorlek</label><select id="k-${esc(p.id)}" data-field="package_size" ${dis}>${pkgs}</select></div></div>`
+          : `<div class="field"><label for="k-${esc(p.id)}">Paketstorlek (köparen betalar frakten)</label><select id="k-${esc(p.id)}" data-field="package_size" ${dis}>${pkgs}</select></div>`}
         ${p.status === "published" || p.status === "live" ? "" : bandHtml}
         <dl class="facts">${facts}</dl>
         <div class="field"><label for="d-${esc(p.id)}">Beskrivning <span class="count" data-count="description">${(L.description || "").length}</span></label>
           <textarea id="d-${esc(p.id)}" data-field="description" ${dis}>${esc(L.description)}</textarea></div>
         ${soldHtml}
+        ${pendingHtml}
         <div class="actions">${actions}</div>
         <p class="save-state" data-save></p>
         ${p.error ? `<p class="error">${esc(p.error)}</p>` : ""}
@@ -446,7 +478,7 @@ function replaceCard(view) {
   const i = S.products.findIndex((p) => p.id === view.id);
   if (i >= 0) S.products[i] = view; else S.products.push(view);
   const el = document.querySelector(`.card[data-id="${CSS.escape(view.id)}"]`);
-  if (!el || (tab !== "all" && view.status !== tab)) { render(); return; }
+  if (!el || (tab !== "all" && tabOf(view) !== tab)) { render(); return; }
   const a = document.activeElement;
   const keep = a && el.contains(a) && a.dataset.field ? {field: a.dataset.field, v: a.value, s: a.selectionStart, e: a.selectionEnd} : null;
   const keepPick = a && el.contains(a) && a.classList.contains("pick-hit") ? a.closest(".pick").dataset.key : null;
@@ -468,7 +500,7 @@ async function patch(id, body, quiet) {
   try {
     const view = await api("PUT", `/api/products/${encodeURIComponent(id)}`, body);
     const old = byId(id);
-    if (quiet && old && old.dirty === view.dirty) {
+    if (quiet && old && old.dirty === view.dirty && String(old.pending || "") === String(view.pending || "")) {
       S.products[S.products.indexOf(old)] = view;
     } else replaceCard(view);
     if (se()) se().textContent = "Sparat ✓";
@@ -516,7 +548,7 @@ document.addEventListener("pointerdown", (ev) => {
   const tile = ev.target.closest(".pick");
   if (!tile || ev.target.closest(".zoom") || DRAG.press || (ev.pointerType === "mouse" && ev.button !== 0)) return;
   const cardEl = tile.closest(".card"), p = cardEl && byId(cardEl.dataset.id);
-  if (!p || p.status === "published" || busy.has(p.id)) return;
+  if (!p || locked(p) || busy.has(p.id)) return;
   if (ev.pointerType === "mouse") ev.preventDefault();  // no native image drag or text selection
   const P = DRAG.press = {tile, grid: tile.closest(".picks"), pid: p.id, key: tile.dataset.key, id: ev.pointerId,
     touch: ev.pointerType !== "mouse", x: ev.clientX, y: ev.clientY, lx: ev.clientX, ly: ev.clientY, target: null, timer: 0};
@@ -612,7 +644,7 @@ document.addEventListener("keydown", (e) => {
   const b = e.target.closest && e.target.closest(".pick-hit");
   if (!b || !e.altKey || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
   const p = byId(b.closest(".card").dataset.id), key = b.closest(".pick").dataset.key;
-  if (!p || p.status === "published") return;
+  if (!p || locked(p)) return;
   const [on, off] = splitSlots(p).map((l) => l.map((s) => s.key));
   const list = on.includes(key) ? on : off, i = list.indexOf(key), j = i + (e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1);
   if (j < 0 || j >= list.length) return;
@@ -669,25 +701,31 @@ document.addEventListener("click", async (ev) => {
   const cardEl = t.closest(".card"); if (!cardEl) return;
   const id = cardEl.dataset.id, p = byId(id);
   if (t.dataset.open !== undefined) { openLightbox(id, t.dataset.open); return; }
-  if (t.dataset.style) { if (p.status !== "published") patch(id, {style: t.dataset.style}); return; }
+  if (t.dataset.style) { if (!locked(p)) patch(id, {style: t.dataset.style}); return; }
   if (t.dataset.price) { const v = Math.round(Number(t.dataset.price)); $('[data-field="price"]', cardEl).value = v; patch(id, {listing: {price: v}}, true); return; }
   if (t.hasAttribute("data-pick")) {
-    if (p.status !== "published" && !busy.has(id) && Date.now() - DRAG.ended > 600) togglePick(p, t.closest(".pick").dataset.key, true);
+    if (!locked(p) && !busy.has(id) && Date.now() - DRAG.ended > 600) togglePick(p, t.closest(".pick").dataset.key, true);
     return;
   }
   const action = t.dataset.action;
   if (action) {
+    const what = (p.pending || []).join(", "), photosOnly = p.status === "live" && !what;
     if (action === "publish" && !confirm("Publicera annonsen på Vinted nu? Den blir synlig för alla direkt.")) return;
-    if (action === "photos" && !confirm("Byt bilderna i den publicerade annonsen nu? Titel, text, pris och allt annat lämnas som det är.")) return;
+    if (action === "update" && !confirm(photosOnly
+        ? "Byt bilderna i den publicerade annonsen nu? Titel, text, pris och allt annat lämnas som det är."
+        : `${p.status === "live" ? "Byt bilderna och spara" : "Spara"} ändringarna (${what}) i den publicerade annonsen nu? Allt annat lämnas som det är.`)) return;
+    if (action === "revert" && !confirm(`Ångra ändringarna här (${what})? Annonsen på Vinted påverkas inte.`)) return;
     busy.add(id); replaceCard(p);
     const label = {draft: "Laddar upp bilder och sparar utkast…", publish: "Publicerar…", price: "Hämtar Vinteds pris…",
-                   photos: "Laddar upp bilderna och byter dem i annonsen…"}[action];
+                   update: p.status === "live" ? "Laddar upp bilderna och uppdaterar annonsen…" : "Sparar ändringarna på Vinted…",
+                   revert: "Ångrar…", sync: "Hämtar annonsen från Vinted…"}[action];
     const se = document.querySelector(`.card[data-id="${CSS.escape(id)}"] [data-save]`); if (se) se.textContent = label;
     try {
       const view = await api("POST", `/api/products/${encodeURIComponent(id)}/${action}`);
       busy.delete(id); replaceCard(view);
       toast({draft: "Utkastet är sparat på Vinted ✓", publish: "Publicerad på Vinted ✓", price: "Pris hämtat ✓",
-             photos: "Bilderna är bytta i annonsen ✓"}[action]);
+             update: photosOnly ? "Bilderna är bytta i annonsen ✓" : "Annonsen är uppdaterad på Vinted ✓",
+             revert: "Ändringarna är ångrade ✓", sync: "Annonsen är hämtad från Vinted ✓"}[action]);
     } catch (e) { busy.delete(id); await load(true); toast(e.message); }
   }
 });
@@ -711,13 +749,19 @@ document.addEventListener("input", (ev) => {
   clearTimeout(timers[id + field]);
   timers[id + field] = setTimeout(() => {
     let v = el.value;
+    if (field === "size_id") {  // the menu's id plus its label, as on Vinted
+      if (!v) return;
+      const o = el.selectedOptions[0];
+      patch(id, {listing: {size_id: Number(v), size: o ? o.textContent : null}}, true);
+      return;
+    }
     if (field === "price") { v = v === "" ? null : Math.round(Number(v)); if (v !== null && !(v > 0)) return; }
     patch(id, {listing: {[field]: v}}, true);
-  }, (field === "condition" || field === "package_size") ? 0 : 700);
+  }, (field === "condition" || field === "package_size" || field === "size_id") ? 0 : 700);
 });
 document.addEventListener("change", (ev) => {
   const el = ev.target;
-  if (el.dataset.field === "condition" || el.dataset.field === "package_size" || (el.dataset.setting !== undefined && (el.type === "checkbox" || el.tagName === "SELECT")))
+  if (el.dataset.field === "condition" || el.dataset.field === "package_size" || el.dataset.field === "size_id" || (el.dataset.setting !== undefined && (el.type === "checkbox" || el.tagName === "SELECT")))
     el.dispatchEvent(new Event("input", {bubbles: true}));
 });
 
@@ -733,7 +777,7 @@ function drawLightbox() {
   const kind = s.kind === "ai" ? "AI-bild gjord från ditt foto – tryck Jämför för att se ditt foto bredvid" : s.kind === "detail" ? "Närbild från originalfotot" : s.kind === "original" ? "Originalfoto (bara ljuset justerat)" : (s.ai ? "AI-genererad bakgrund – plagget är originalfotot" : "Bytt bakgrund – plagget är originalfotot");
   $("#lb-cap").textContent = `${s.included ? `Bild ${pos} av ${count} i annonsen` : "Inte med i annonsen"} · ${kind}${s.label ? " · " + s.label : ""}`;
   const pick = $("#lb-pick");
-  pick.hidden = p.status === "published";
+  pick.hidden = locked(p);
   pick.textContent = s.included ? "Ta bort ur annonsen" : "+ Ta med i annonsen";
   pick.classList.toggle("add", !s.included);
   const canCompare = (s.kind === "styled" || s.kind === "ai") && s.original_url !== s.url;
@@ -752,7 +796,7 @@ function lbStep(d) {
 }
 $("#lb-prev").onclick = () => lbStep(-1);
 $("#lb-next").onclick = () => lbStep(1);
-$("#lb-pick").onclick = () => { const p = byId(LB.pid); if (p && p.status !== "published" && !busy.has(p.id)) { togglePick(p, LB.key); drawLightbox(); } };
+$("#lb-pick").onclick = () => { const p = byId(LB.pid); if (p && !locked(p) && !busy.has(p.id)) { togglePick(p, LB.key); drawLightbox(); } };
 $("#lb-compare").onclick = () => { LB.compare = !LB.compare; drawLightbox(); };
 document.addEventListener("keydown", (e) => {
   if ($("#lightbox").hidden) return;

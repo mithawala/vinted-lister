@@ -231,10 +231,36 @@ _ID_FIELDS = {
 }
 PACKAGE_SIZES = {"small": "Liten (max 0,5 kg)", "medium": "Mellan (max 1 kg)", "large": "Stor (max 2 kg)",
                  "heavy": "Tung (max 5 kg)"}
+#: What the studio can change on a listing that is already on Vinted (field -> its name on the card),
+#: and the listing keys each one covers.
+LIVE_EDITABLE = {"title": "titel", "description": "beskrivning", "price": "pris", "condition": "skick",
+                 "size": "storlek", "package_size": "paketstorlek"}
+_LIVE_KEYS = {"size": ("size", "size_id"), "package_size": ("package_size", "package_size_id")}
+_PHOTO_KEYS = ("style", "order", "excluded", "included")
+
+
+def on_vinted(product: dict[str, Any]) -> bool:
+    """Published (or imported from Vinted): edits go to the live listing, not to a draft."""
+    return product.get("status") in ("live", "published") and bool((product.get("vinted") or {}).get("item_id"))
+
+
+def current_style(product: dict[str, Any]) -> str:
+    """The look the product's photos are in: the one picked for it, else - once published - the
+    look its photos were sent to Vinted in (``vinted.photo_style``), else the studio's look.
+    So changing the studio's look never quietly changes the photos of a published listing."""
+    if product.get("style"):
+        return product["style"]
+    sent = (product.get("vinted") or {}).get("photo_style")
+    if product.get("status") == "published" and sent:
+        return sent
+    return settings()["default_style"]
 
 
 def update(product: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
-    """Merge changes (same shape as product.json). Clears stale ids, marks drafts dirty."""
+    """Merge changes (same shape as product.json). Clears stale ids, marks drafts dirty, and for
+    listings already on Vinted notes what changed (``vinted.changed``, ``vinted.photos_changed``)
+    and how it was (``vinted.original``), for ``lister.update_live`` and ``revert_live``."""
+    live = on_vinted(product)
     listing_changes = changes.get("listing") or {}
     for name, id_field in _ID_FIELDS.items():
         if name in listing_changes and id_field not in listing_changes:
@@ -245,9 +271,50 @@ def update(product: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
         listing_changes["condition"] = normalize_condition(listing_changes["condition"])
     if "price" in listing_changes:  # a hand-set price is kept when the Vinted price is fetched again
         product["price_locked"] = listing_changes["price"] is not None
+    if live:
+        V = product.setdefault("vinted", {})
+        L = product.setdefault("listing", {})
+        fields = [f for f in LIVE_EDITABLE if any(k in listing_changes for k in _LIVE_KEYS.get(f, (f,)))]
+        photos = any(k in changes for k in _PHOTO_KEYS) and product.get("status") == "published"
+        if fields or photos:
+            original = V.setdefault("original", {})
+            for f in fields:
+                original.setdefault(f, {k: L.get(k) for k in _LIVE_KEYS.get(f, (f,))})
+            if photos:
+                original.setdefault("photos", {k: product.get(k) for k in _PHOTO_KEYS})
     _deep_merge(product, changes)
     if product.get("status") == "draft":
         product["dirty"] = True
+    elif live:
+        if fields:
+            V["changed"] = [f for f in LIVE_EDITABLE if f in fields or f in (V.get("changed") or [])]
+        if photos:
+            V["photos_changed"] = True
+        product["dirty"] = bool(V.get("changed") or V.get("photos_changed"))
+    return product
+
+
+def pending_changes(product: dict[str, Any]) -> list[str]:
+    """What the owner changed here on a listing that is on Vinted and has not sent yet (Swedish names)."""
+    V = product.get("vinted") or {}
+    out = [LIVE_EDITABLE[f] for f in V.get("changed") or [] if f in LIVE_EDITABLE]
+    if product.get("status") == "published" and V.get("photos_changed"):
+        out.append("bilder")
+    return out
+
+
+def revert_live(product: dict[str, Any]) -> dict[str, Any]:
+    """Undo the changes made here to a listing on Vinted (Vinted itself was never touched)."""
+    V = product.setdefault("vinted", {})
+    original = V.pop("original", None) or {}
+    photos = original.pop("photos", None)
+    for values in original.values():
+        product.setdefault("listing", {}).update(values)
+    if photos is not None:
+        product.update(photos)
+    V["changed"], V["photos_changed"] = [], False
+    product["dirty"] = False
+    save(product)
     return product
 
 
@@ -379,8 +446,12 @@ def add_ai_photo(product: dict[str, Any], role: str, scene: str, src: str | Path
         entry["plain"] = True
     others = [a for a in product.get("ai_photos") or [] if (a.get("scene"), a.get("role")) != (scene, role)]
     product["ai_photos"] = others + [entry]
-    if product.get("status") == "draft" and (product.get("style") or settings()["default_style"]) == scene:
-        product["dirty"] = True
+    if current_style(product) == scene:
+        if product.get("status") == "draft":
+            product["dirty"] = True
+        elif product.get("status") == "published" and on_vinted(product):  # the listing shows the old image
+            product["vinted"]["photos_changed"] = True
+            product["dirty"] = True
     save(product)
     return entry
 
@@ -395,7 +466,7 @@ def resolve_slots(product: dict[str, Any], style: Optional[str] = None) -> list[
     (``default_on``/``included`` handle that).
     A scene without AI photos for this product falls back to the studio photos.
     """
-    style = style or product.get("style") or settings()["default_style"]
+    style = style or current_style(product)
     if style in aiph.SCENES:
         ai = ai_set(product, style)
         if ai:
@@ -510,9 +581,9 @@ def choose_photos(product: dict[str, Any], on: list[str], off: list[str]) -> dic
     return update(product, {"order": order, "excluded": excluded, "included": included})
 
 
-def listing_files(product: dict[str, Any]) -> list[dict[str, Any]]:
+def listing_files(product: dict[str, Any], style: Optional[str] = None) -> list[dict[str, Any]]:
     d = folder(product)
-    out = [dict(s, path=str(d / s["file"])) for s in resolve_slots(product) if s["included"]]
+    out = [dict(s, path=str(d / s["file"])) for s in resolve_slots(product, style) if s["included"]]
     missing = [s["file"] for s in out if not Path(s["path"]).exists()]
     if missing:
         raise FileNotFoundError(f"photos not made yet for {product['id']} ({missing[0]}); run `vinted photos {product['id']}`")

@@ -24,7 +24,15 @@ def load_env(path: Path | None = None) -> dict[str, str]:
     p = path or ENV_FILE
     if not p.exists():
         return env
-    for line in p.read_text(encoding="utf-8-sig").splitlines():
+    for attempt in range(40):  # briefly busy while another process replaces it (Windows)
+        try:
+            text = p.read_text(encoding="utf-8-sig")
+            break
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(0.05)
+    for line in text.splitlines():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
@@ -32,8 +40,14 @@ def load_env(path: Path | None = None) -> dict[str, str]:
     return env
 
 
-def update_env(values: dict[str, str], path: Path | None = None) -> None:
-    """Update/insert keys in .env, preserving existing lines and comments."""
+def update_env(values: dict[str, str], path: Path | None = None, wait_s: float = 5.0) -> None:
+    """Update/insert keys in .env, preserving existing lines and comments.
+
+    On Windows the file can't be replaced while another process is reading it (the studio
+    reads it on every poll), so a busy file is retried for ``wait_s`` instead of failing:
+    a renewed Vinted token that never reaches .env gets replayed later, and Vinted then
+    ends the whole session.
+    """
     p = path or ENV_FILE
     lines = p.read_text(encoding="utf-8-sig").splitlines() if p.exists() else []
     seen: set[str] = set()
@@ -50,7 +64,15 @@ def update_env(values: dict[str, str], path: Path | None = None) -> None:
             out.append(f"{k}={v}")
     tmp = p.with_name(p.name + ".tmp")
     tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
-    os.replace(tmp, p)
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            os.replace(tmp, p)
+            return
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
 
 
 @contextmanager

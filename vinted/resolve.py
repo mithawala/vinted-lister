@@ -87,6 +87,7 @@ class Resolver:
         self.c = client
         self._colors: Optional[dict[str, int]] = None
         self._sizes: dict[int, dict[str, int]] = {}
+        self._size_titles: Optional[dict[int, str]] = None
         self._attrs: dict[int, dict[str, list[dict[str, Any]]]] = {}
         self._lookup: Optional[dict] = None
 
@@ -194,6 +195,24 @@ class Resolver:
 
     def size_options(self, catalog_id: int) -> list[dict[str, Any]]:
         return self.attributes(catalog_id).get("size", [])
+
+    def size_title(self, size_id: Any, catalog_id: Optional[int] = None) -> Optional[str]:
+        """The label of a size id from any of Vinted's size lists, e.g. 2437 -> "L"."""
+        sid = _as_int(size_id)
+        if sid is None:
+            return None
+        if catalog_id:
+            hit = next((o["title"] for o in self.size_options(catalog_id) if o["id"] == sid), None)
+            if hit:
+                return hit
+        if self._size_titles is None:
+            self._size_titles = {}
+            r = self.c.get(f"{self.c.base}/size_groups", timeout=30)
+            for g in (r.json().get("size_groups", []) if r.status_code == 200 else []):
+                for s in g.get("sizes", []):
+                    if s.get("id") is not None:
+                        self._size_titles.setdefault(int(s["id"]), str(s.get("title") or ""))
+        return self._size_titles.get(sid) or None
 
     def size_id(self, value: str, group: int = 14, catalog_id: Optional[int] = None) -> Optional[int]:
         if catalog_id:

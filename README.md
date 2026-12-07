@@ -32,10 +32,15 @@ publish.
    agent the links, e.g. *"gör bilderna snyggare på de här annonserna"*. The
    listings show up in the studio under **Att granska** with the new photos.
    Pick the photos as above and press **Byt bilderna i annonsen** (or **Byt
-   bilderna i alla N annonser**). Only the photos change; the title, text,
-   price and everything else stay as they are on Vinted, and that is checked
-   afterwards. The studio is the approval step because a published listing
-   can't become a draft without being taken down.
+   bilderna i alla N annonser**). The studio is the approval step because a
+   published listing can't become a draft without being taken down.
+5. **Edit a published listing** right in the studio: title, price, condition,
+   size, package size, description or photos. The card shows what you changed
+   ("Ändrat här: titel, pris"). Nothing reaches Vinted until you press **Spara
+   ändringarna på Vinted**, and **Ångra ändringarna** discards them. Only what
+   you changed is sent, so edits you made on Vinted itself stay. The listing is
+   read back and checked afterwards. Edited a listing on Vinted directly? **Hämta
+   från Vinted** updates the card.
 
 The agent's full workflow lives in
 [.github/skills/vinted-lister/SKILL.md](.github/skills/vinted-lister/SKILL.md).
@@ -150,8 +155,9 @@ vinted price all                    # Vinted's recommended price + similar sold 
 vinted studio                       # review page on http://127.0.0.1:8765/
 vinted upload all                   # drafts on Vinted (add --publish to publish)
 vinted publish all                  # publish the drafts
-vinted import-live <links|ids>      # published listings -> studio, to give them new photos
-vinted live-photos <id|all>         # swap in the chosen photos (nothing else changes)
+vinted import-live <links|ids>      # published listings -> studio (new photos, edits)
+vinted update-live <id|all>         # send the new photos and studio edits to them
+vinted sync-live <id|all>           # read them back after editing them on Vinted
 vinted list | show <id>             # what's in products/
 ```
 
@@ -202,7 +208,7 @@ vinted/      the Python package
   aiphotos.py  environments and prompts for the AI product photos, plain-fabric smoothing
   products.py  product folders, photo choice and order per listing
   studio.py    local review server (web/index.html)
-  lister.py    price, draft, publish, new photos for published listings
+  lister.py    price, draft, publish, updates of listings already on Vinted
   client.py    Vinted web API (curl_cffi with Chrome TLS fingerprint)
   auth.py      `vinted login` via a real browser window
 assets/      AI-generated empty backdrop plates

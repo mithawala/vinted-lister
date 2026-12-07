@@ -13,6 +13,7 @@ import json
 import mimetypes
 import secrets
 import threading
+import time
 import traceback
 import urllib.parse
 from http import HTTPStatus
@@ -112,9 +113,68 @@ _LISTING_FIELDS: dict[str, tuple[type, ...]] = {
     "price": (int, float, type(None)),
     "condition": (str,),
     "size": (str,),
+    "size_id": (int,),
     "brand": (str,),
     "package_size": (str,),
 }
+#: each category's sizes for the size menu: kept on disk, fetched again in the background when
+#: missing or older than a week (see size_lists)
+SIZES_FILE = app_dir() / "sizes.json"
+_SIZES_MAX_AGE = 7 * 24 * 3600
+_SIZES: Optional[dict[int, dict[str, Any]]] = None
+_SIZES_TRIED: dict[int, float] = {}
+_SIZES_LOCK = threading.Lock()
+
+
+def _size_cache() -> dict[int, dict[str, Any]]:
+    global _SIZES
+    if _SIZES is None:
+        try:
+            data = json.loads(SIZES_FILE.read_text(encoding="utf-8"))
+            _SIZES = {int(k): v for k, v in data.items() if isinstance(v, dict) and isinstance(v.get("sizes"), list)}
+        except (OSError, ValueError):
+            _SIZES = {}
+    return _SIZES
+
+
+def size_lists(items: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """The sizes Vinted offers in each product's category, as far as known. Missing or old lists
+    are fetched in a background thread when logged in (at most once a minute per category), so
+    the page never waits for Vinted."""
+    cache = _size_cache()
+    want = {int(c) for c in (p.get("listing", {}).get("catalog_id") for p in items) if c}
+    now = time.time()
+    todo = [c for c in want if (c not in cache or now - cache[c].get("at", 0) > _SIZES_MAX_AGE)
+            and now - _SIZES_TRIED.get(c, 0) > 60]
+    if todo:
+        from .client import VintedClient
+        from .resolve import flatten_options
+
+        c = VintedClient()
+        if c.logged_in:
+            for cid in todo:
+                _SIZES_TRIED[cid] = now
+
+            def run() -> None:
+                for cid in todo:
+                    try:
+                        attrs = c.upload_attributes(cid)
+                    except Exception:  # noqa: BLE001 - tried again later
+                        continue
+                    size = next((a for a in attrs if a.get("code") == "size"), None)
+                    options = flatten_options(((size or {}).get("configuration") or {}).get("options"))
+                    with _SIZES_LOCK:
+                        cache[cid] = {"at": time.time(), "sizes": options}
+                        try:
+                            SIZES_FILE.parent.mkdir(parents=True, exist_ok=True)
+                            tmp = SIZES_FILE.with_name(SIZES_FILE.name + ".tmp")
+                            tmp.write_text(json.dumps({str(k): v for k, v in cache.items()}), encoding="utf-8")
+                            tmp.replace(SIZES_FILE)
+                        except OSError:
+                            pass
+
+            threading.Thread(target=run, daemon=True).start()
+    return {str(c): cache[c]["sizes"] for c in sorted(want) if c in cache}
 
 
 def _q(text: str) -> str:
@@ -152,7 +212,8 @@ def looks(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def apply_look(style: Any) -> int:
     """One look for every garment that is not published yet: it becomes the default
-    and per-garment choices are cleared. Drafts whose photos change are marked as changed."""
+    and per-garment choices are cleared. Drafts whose photos change are marked as changed.
+    Published listings keep the look their photos have on Vinted (``products.current_style``)."""
     if not _known_style(style):
         raise ValueError("okänd stil")
     old_default = products.settings()["default_style"]
@@ -166,6 +227,8 @@ def apply_look(style: Any) -> int:
             continue
         try:
             product = products.load(item["id"])
+            if product.get("status") == "published":  # published while this waited for it
+                continue
             if (product.get("style") or old_default) != style:
                 products.update(product, {"style": None})
                 changed += 1
@@ -176,11 +239,32 @@ def apply_look(style: Any) -> int:
     return changed
 
 
+def save_settings(values: dict[str, Any]) -> dict[str, Any]:
+    """Save the studio settings. A new default look changes the photos of the drafts that follow
+    it, so they are marked changed (their draft on Vinted still has the old photos)."""
+    old_default = products.settings()["default_style"]
+    saved = products.save_settings(values)
+    if saved["default_style"] != old_default:
+        for item in products.all_products():
+            if item.get("status") != "draft" or item.get("style"):
+                continue
+            lock = product_lock(item["id"])
+            if not lock.acquire(timeout=120):
+                continue
+            try:
+                product = products.load(item["id"])
+                if product.get("status") == "draft" and not product.get("style"):
+                    product["dirty"] = True
+                    products.save(product)
+            finally:
+                lock.release()
+    return saved
+
+
 def view(product: dict[str, Any]) -> dict[str, Any]:
     pid = product["id"]
     slots = products.resolve_slots(product)
-    cfg = products.settings()
-    style = product.get("style") or cfg["default_style"]
+    style = products.current_style(product)
     hero = next((p for p in product["photos"] if p.get("variants")), product["photos"][0] if product["photos"] else None)
     previews = []
     for scene, spec in aiph.SCENES.items():
@@ -222,6 +306,7 @@ def view(product: dict[str, Any]) -> dict[str, Any]:
             for s in slots
         ],
         "vinted": product.get("vinted") or {},
+        "pending": products.pending_changes(product),
         "error": product.get("error"),
         "updated": product.get("updated"),
     }
@@ -231,13 +316,16 @@ def state() -> dict[str, Any]:
     items = products.all_products()
     auth = auth_state()
     cfg = products.settings()
-    rev = "|".join(f"{p['id']}@{p.get('updated', '')}" for p in items) + json.dumps(auth) + json.dumps(cfg)
+    sizes = size_lists(items)
+    rev = ("|".join(f"{p['id']}@{p.get('updated', '')}" for p in items) + json.dumps(auth) + json.dumps(cfg)
+           + json.dumps(sizes, sort_keys=True))
     return {
         "settings": cfg,
         "styles": style_list(),
         "looks": looks(items),
         "conditions": [{"key": k, "label": v[1]} for k, v in products.CONDITIONS.items()],
         "packages": [{"key": k, "label": v} for k, v in products.PACKAGE_SIZES.items()],
+        "sizes": sizes,
         "max_photos": products.MAX_PHOTOS,
         "products": [view(p) for p in items],
         "auth": auth,
@@ -258,6 +346,8 @@ def apply_edit(product: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
             v = round(float(v))
         if k == "package_size" and v not in products.PACKAGE_SIZES:
             raise ValueError("okänd paketstorlek")
+        if k == "size_id" and v <= 0:
+            raise ValueError("okänd storlek")
         clean[k] = v
     if clean:
         changes["listing"] = clean
@@ -276,10 +366,8 @@ def apply_edit(product: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
     if pick is not None and not (isinstance(pick, dict) and all(
             isinstance(pick.get(k), list) and all(isinstance(x, str) for x in pick[k]) for k in ("on", "off"))):
         raise ValueError("pick must be {on: [keys], off: [keys]}")
-    if product.get("status") == "published" and (changes or pick is not None):
+    if product.get("status") == "published" and not products.on_vinted(product) and (changes or pick is not None):
         raise ValueError("annonsen är redan publicerad - ändra den på Vinted")
-    if product.get("status") == "live" and "listing" in changes:
-        raise ValueError("publicerad annons: här byts bara bilderna - text och pris ändrar du på Vinted")
     products.update(product, changes)
     if pick is not None:  # after a style change in the same request, so it applies to that style's photos
         products.choose_photos(product, pick["on"], pick["off"])
@@ -432,7 +520,7 @@ class Handler(BaseHTTPRequestHandler):
                         allowed[k] = bool(allowed[k])
                 if "default_style" in allowed and not _known_style(allowed["default_style"]):
                     raise ValueError("okänd stil")
-                return self._json(200, {"settings": products.save_settings(allowed)})
+                return self._json(200, {"settings": save_settings(allowed)})
             if parts == ["api", "look"]:
                 return self._json(200, {"changed": apply_look(body.get("style"))})
             if len(parts) == 3 and parts[:2] == ["api", "products"]:
@@ -494,7 +582,8 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "price-missing"]:
             price_missing()
             return self._json(200, {"auth": auth_state()})
-        if not (len(parts) == 4 and parts[:2] == ["api", "products"] and parts[3] in ("draft", "publish", "price", "photos")):
+        if not (len(parts) == 4 and parts[:2] == ["api", "products"]
+                and parts[3] in ("draft", "publish", "price", "update", "photos", "revert", "sync")):
             return self._error(404, "not found")
         from . import lister
 
@@ -515,8 +604,12 @@ class Handler(BaseHTTPRequestHandler):
                     lister.price_product(product, force=not product.get("price_locked"))
                 elif parts[3] == "draft":
                     lister.upload_product(product)
-                elif parts[3] == "photos":
-                    lister.update_live_photos(product)
+                elif parts[3] in ("update", "photos"):
+                    lister.update_live(product)
+                elif parts[3] == "revert":
+                    products.revert_live(product)
+                elif parts[3] == "sync":
+                    lister.sync_live(product)
                 else:
                     lister.publish_product(product)
                 return self._json(200, view(products.load(pid)))

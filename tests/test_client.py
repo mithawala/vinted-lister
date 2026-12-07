@@ -51,3 +51,27 @@ def test_rejected_refresh_token_logs_out_everywhere(tmp_path, monkeypatch):
     assert not c.refresh()
     assert not config.load_env()["VINTED_REFRESH_TOKEN_WEB"]
     assert not client.VintedClient().logged_in  # the studio now offers a new login
+
+
+def test_renewed_session_is_saved_even_while_another_process_reads_env(tmp_path, monkeypatch):
+    real, calls = config.os.replace, []
+
+    def busy_twice(src, dst):  # Windows: .env can't be replaced while the studio has it open
+        calls.append(dst)
+        if len(calls) <= 2:
+            raise PermissionError(32, "the file is being used by another process")
+        real(src, dst)
+
+    monkeypatch.setattr(config.os, "replace", busy_twice)
+    config.update_env({"VINTED_REFRESH_TOKEN_WEB": "r2"}, path=tmp_path / ".env")
+    assert config.load_env(tmp_path / ".env")["VINTED_REFRESH_TOKEN_WEB"] == "r2" and len(calls) == 3
+
+
+def test_vinted_says_in_plain_words_why_it_refused():
+    import pytest
+
+    r = _Resp(400, {"code": 99, "message": "Det finns några fel", "message_code": "validation_error",
+                    "errors": [{"field": "size", "value": "Fyll i storlek för att fortsätta"}], "payload": {}})
+    with pytest.raises(client.VintedError) as e:
+        client.VintedClient._json(None, r, "update_live_item")
+    assert str(e.value) == "update_live_item -> 400: Fyll i storlek för att fortsätta (size)"

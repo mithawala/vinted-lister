@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -192,8 +193,8 @@ class VintedClient:
             try:
                 update_env(values)
                 self._saved_refresh = values.get("VINTED_REFRESH_TOKEN_WEB", self._saved_refresh)
-            except OSError:
-                pass
+            except OSError as e:  # this process still works; others will need a new login
+                print(f"warning: could not save the renewed Vinted session to .env ({e})", file=sys.stderr)
             return True
 
     def _forget_session(self) -> None:
@@ -234,7 +235,7 @@ class VintedClient:
             hint = ""
             if r.status_code in (401, 403):
                 hint = " (session expired? run `vinted login`)"
-            raise VintedError(f"{what} -> {r.status_code}: {r.text[:300]}{hint}")
+            raise VintedError(f"{what} -> {r.status_code}: {_error_text(r)}{hint}")
         try:
             data = r.json()
         except Exception as e:  # noqa: BLE001
@@ -515,6 +516,22 @@ class VintedClient:
 
 def new_session_id() -> str:
     return str(uuid.uuid4())
+
+
+def _error_text(r) -> str:
+    """What Vinted says about a rejected request, e.g. "Fyll i storlek för att fortsätta (size)"."""
+    try:
+        data = r.json()
+    except Exception:  # noqa: BLE001 - not JSON: show the start of the body
+        data = None
+    if isinstance(data, dict):
+        errors = [f"{e['value']} ({e['field']})" if e.get("field") else str(e["value"])
+                  for e in data.get("errors") or [] if isinstance(e, dict) and e.get("value")]
+        if errors:
+            return "; ".join(errors)
+        if data.get("message"):
+            return str(data["message"])
+    return str(getattr(r, "text", "") or "")[:300]
 
 
 def build_draft(
