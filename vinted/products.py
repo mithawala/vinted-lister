@@ -436,7 +436,8 @@ def _detail_slots(product: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _ai_slots(product: dict[str, Any], scene: str, ai: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    """AI photos (front, back, label), close-ups, then the owner's photos (unedited, off by default)."""
+    """AI photos (front, back, label), close-ups, then the owner's photos: unedited, and off by default
+    where an AI photo shows the same thing (front, back, label); other photos, e.g. close-ups, stay on."""
     slots = []
     for role in aiph.ROLES:
         a = ai.get(role)
@@ -452,8 +453,7 @@ def _ai_slots(product: dict[str, Any], scene: str, ai: dict[str, dict[str, Any]]
         f = f"variants/{stem}/original.jpg"
         role = p.get("role", "other")
         real.append({"key": f"photo:{stem}", "role": role, "file": f, "original": f, "source": p["file"],
-                     "kind": "original", "style": ph.ORIGINAL, "ai": False,
-                     "default_on": role in aiph.ROLES and role not in ai})
+                     "kind": "original", "style": ph.ORIGINAL, "ai": False, "default_on": role not in ai})
     real.sort(key=lambda s: ROLE_ORDER.get(s["role"], 5))
     return slots + real
 

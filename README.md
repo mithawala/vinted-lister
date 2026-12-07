@@ -108,7 +108,8 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 
 `vinted login` opens a browser window with a separate profile; log in to Vinted
 as usual and it closes by itself. The session is saved to `.env` (gitignored)
-and refreshes automatically. Run it again if you ever get `401`/`403`. You can
+and refreshes automatically. If Vinted ends the session, it is removed and the
+studio shows **Logga in på Vinted** again (or run `vinted login`). You can
 also log in from the studio (**Logga in på Vinted**): the login window runs on
 the PC and is streamed to the page, so it works from your phone.
 (Alternative: `vinted auth import` with a DevTools "Copy as cURL".)

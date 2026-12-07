@@ -184,9 +184,10 @@ for every garment not yet published, and writes "kör". Then, per garment:
    added. A draft that uses the scene is marked as changed.
 
 In the listing, the AI photos come first, then the real close-ups of flaws,
-then one unedited photo of the whole garment (locked). The owner's other photos
-are available but off by default. A garment with no AI photos in the scene uses
-its studio photos.
+then one unedited photo of the whole garment (locked). The owner's front, back
+and label photos are available but off by default. Their other photos (e.g. a
+close-up of a print) stay in. A garment with no AI photos in the scene uses its
+studio photos.
 
 ### 6. Price
 `vinted price all` uploads the hero photo the way the upload form does and asks
@@ -257,7 +258,9 @@ vinted ads | item | edit | reprice        manage live ads
 
 ## Notes
 - Session: `vinted login` once; tokens refresh automatically and are shared
-  safely between the CLI and the studio. On `401/403` run `vinted login` again.
+  safely between the CLI and the studio. If Vinted ends the session, it is
+  removed from `.env`. The studio then shows **Logga in på Vinted** (the owner
+  logs in from the phone); or run `vinted login`.
 - **Image budget**: view contact sheets, not originals; ~1250 px wide max; never
   the same image twice.
 - **Updating a draft** re-uploads the photos (reusing stale upload ids wipes a

@@ -67,6 +67,10 @@ def test_ai_scene_puts_ai_photos_first_and_keeps_one_real_photo(monkeypatch):
     on = [s["key"] for s in products.resolve_slots(_ai_product(included=["photo:03-c"], excluded=["ai:back"])) if s["included"]]
     assert "photo:03-c" in on and "ai:back" not in on and "photo:01-a" in on
     assert products.resolve_slots(_product(style="ai-oak"))[0]["kind"] == "styled"  # nothing made in that scene yet
+    extra = _ai_product()
+    extra["photos"].append({"file": "originals/04-d.jpg", "role": "detail"})
+    on = [s["key"] for s in products.resolve_slots(extra) if s["included"]]
+    assert "photo:04-d" in on and "photo:02-b" not in on  # own close-ups no AI photo replaces stay in
 
 
 def test_description_says_photos_are_ai_and_decor_is_not_included(monkeypatch):

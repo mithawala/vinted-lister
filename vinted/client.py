@@ -71,6 +71,8 @@ class VintedClient:
         self.anon = env.get("VINTED_ANON_ID") or env.get("VINTED_COOKIE_ANON_ID", "")
         self.csrf = env.get("VINTED_CSRF_TOKEN") or DEFAULT_CSRF_TOKEN
         self.access = env.get("VINTED_ACCESS_TOKEN_WEB", "")
+        #: the refresh token as last read from or written to .env (see refresh())
+        self._saved_refresh = env.get("VINTED_REFRESH_TOKEN_WEB", "")
 
         headers = {
             "accept": "application/json, text/plain, */*",
@@ -98,14 +100,17 @@ class VintedClient:
         self.user_id = env.get("VINTED_USER_ID") or str(jwt_claims(self.access).get("sub") or "")
 
     # ---- cookies ----------------------------------------------------------
-    def _set_cookie(self, name: str, value: str) -> None:
-        """Set exactly one cookie with this name (drop host-only duplicates first)."""
+    def _drop_cookie(self, name: str) -> None:
         jar = self.session.cookies.jar
         for c in [c for c in jar if c.name == name]:
             try:
                 jar.clear(c.domain, c.path, c.name)
             except KeyError:
                 pass
+
+    def _set_cookie(self, name: str, value: str) -> None:
+        """Set exactly one cookie with this name (drop host-only duplicates first)."""
+        self._drop_cookie(name)
         self.session.cookies.set(name, value, domain=f".vinted.{self.domain}", path="/")
 
     def _cookie(self, name: str) -> Optional[str]:
@@ -130,8 +135,10 @@ class VintedClient:
         """Mint a fresh access token from the refresh token and persist it to .env.
 
         Serialized across processes; if another process already refreshed, its
-        new tokens are adopted instead of refreshing again (replaying a rotated
-        refresh token makes Vinted revoke the session).
+        new tokens are used instead (replaying a rotated refresh token makes
+        Vinted revoke the session). If Vinted rejects the refresh token, the
+        session is over: it is removed from .env so every process asks for a
+        new login instead of failing on each call.
         """
         with env_lock():
             disk = load_env()
@@ -141,14 +148,29 @@ class VintedClient:
                     if disk.get(key):
                         self._set_cookie(name, disk[key])
                 self.env.update(disk)
+                self._saved_refresh = disk.get("VINTED_REFRESH_TOKEN_WEB", "")
                 self._adopt(newer)
                 return True
+            if disk.get("VINTED_REFRESH_TOKEN_WEB", "") != self._saved_refresh:
+                # rotated, logged out or logged in again by another process since this client read .env
+                for name, key in COOKIE_ENV.items():
+                    if disk.get(key):
+                        self._set_cookie(name, disk[key])
+                    elif name in ("access_token_web", "refresh_token_web"):
+                        self._drop_cookie(name)
+                self.env.update(disk)
+                self._saved_refresh = disk.get("VINTED_REFRESH_TOKEN_WEB", "")
+            if not self._cookie("refresh_token_web"):
+                return False
             try:
                 r = self.session.post(
                     f"https://{self.host}/web/api/auth/refresh",
                     headers={"accept": "application/json"}, timeout=30,
                 )
             except Exception:  # noqa: BLE001
+                return False
+            if r.status_code == 401:
+                self._forget_session()
                 return False
             if r.status_code != 200:
                 return False
@@ -169,9 +191,23 @@ class VintedClient:
             self.env.update(values)
             try:
                 update_env(values)
+                self._saved_refresh = values.get("VINTED_REFRESH_TOKEN_WEB", self._saved_refresh)
             except OSError:
                 pass
             return True
+
+    def _forget_session(self) -> None:
+        """Remove a session Vinted no longer accepts (caller holds env_lock)."""
+        values = {"VINTED_ACCESS_TOKEN_WEB": "", "VINTED_REFRESH_TOKEN_WEB": ""}
+        self.env.update(values)
+        self.access = self._saved_refresh = ""
+        self.session.headers.pop("authorization", None)
+        for name in ("access_token_web", "refresh_token_web"):
+            self._drop_cookie(name)
+        try:
+            update_env(values)
+        except OSError:
+            pass
 
     def _request(self, method: str, url: str, _retried: bool = False, **kwargs):
         r = self.session.request(method, url, **kwargs)
@@ -508,7 +544,7 @@ def build_draft(
     size / condition / material are dynamic item_attributes (not top-level).
     assigned_photos uses the numeric photo `id` returned by upload_photo().
     ``ai_photo`` marks listings whose photos contain AI-generated content
-    (here: an AI-generated backdrop behind the real garment).
+    (an AI backdrop behind the real garment, or AI product photos).
     """
     item_attributes: list[dict[str, Any]] = []
     if material_ids:
