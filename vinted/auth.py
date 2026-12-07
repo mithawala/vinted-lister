@@ -11,15 +11,21 @@ and typing, so you can log in from your phone.
 The auth cookies are removed from that dedicated profile afterwards. Vinted
 rotates the refresh token on every refresh and revokes the whole session if an
 old one is replayed, so only one client (this tool) may own the session.
+
+The window is closed when the login ends, and a login window still open on the
+profile is closed before a new one starts: the browser allows one instance per
+profile, so a new launch would only open a window in the old one.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import queue
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -71,16 +77,92 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _wait_cdp(port: int, timeout: float = 20) -> None:
+#: Calls to the browser's own debugging port never go through a proxy.
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _wait_cdp(port: int, timeout: float = 45) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=2) as r:
+            with _LOCAL.open(f"http://127.0.0.1:{port}/json/version", timeout=2) as r:
                 json.load(r)
                 return
-        except OSError:
+        except (OSError, ValueError):
             time.sleep(0.3)
     raise RuntimeError("the browser did not start its debugging port")
+
+
+def _browser_processes(exe: str) -> list[tuple[int, str]]:
+    """(pid, command line) of the running processes of this browser."""
+    try:
+        if os.name == "nt":
+            script = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+                      f"Get-CimInstance Win32_Process -Filter \"Name='{Path(exe).name}'\" | "
+                      "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+            shell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+            out = subprocess.run(
+                [str(shell) if shell.exists() else "powershell", "-NoProfile", "-NonInteractive",
+                 "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode("ascii")],
+                capture_output=True, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            rows = [line.split("\t", 1) for line in out.decode("utf-8", "replace").splitlines()]
+        else:
+            out = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, timeout=30).stdout
+            rows = [line.strip().split(None, 1) for line in out.decode("utf-8", "replace").splitlines()]
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [(int(r[0].strip()), r[1]) for r in rows if len(r) == 2 and r[0].strip().isdigit()]
+
+
+def leftover_browsers(exe: str, profile: Path) -> list[tuple[int, Optional[int]]]:
+    """Browsers still running on the login profile, as (pid, debugging port): e.g. a window an
+    earlier login left open. Starting the browser again on that profile only opens a window in the
+    running one - without the new debugging port - so the new login could never connect."""
+    own = re.compile(r'--user-data-dir="?' + re.escape(str(profile)) + r'"?(?=\s|$)', re.I)
+    found = []
+    for pid, cmd in _browser_processes(exe):
+        if own.search(cmd) and "--type=" not in cmd:  # the browser itself, not its tabs and helpers
+            m = re.search(r"--remote-debugging-port=(\d+)", cmd)
+            found.append((pid, int(m.group(1)) if m else None))
+    return found
+
+
+def _quit(browser: Any) -> None:
+    """Close a browser Playwright is attached to. Its close() only detaches, and Edge may have
+    relaunched itself on start, so the process we started is not the browser to stop."""
+    try:
+        browser.new_browser_cdp_session().send("Browser.close")
+    except Exception:  # noqa: BLE001 - the connection drops while the browser quits
+        pass
+    try:
+        browser.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def close_leftover_browsers(exe: str, profile: Path) -> None:
+    """Close login windows still open on the profile (see ``leftover_browsers``)."""
+    from playwright.sync_api import sync_playwright
+
+    left = leftover_browsers(exe, profile)
+    for _, port in left:
+        if port:  # ask it to quit, as if the user closed it
+            try:
+                with sync_playwright() as pw:
+                    _quit(pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=10000))
+            except Exception:  # noqa: BLE001 - not answering: ended below
+                pass
+    for i in range(12):
+        if not left:
+            return
+        time.sleep(0.5)
+        left = leftover_browsers(exe, profile)
+        if left and i == 3:
+            for pid, _ in left:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except OSError:
+                    pass
 
 
 class LoginSession:
@@ -157,9 +239,10 @@ class LoginSession:
         port = _free_port()
         profile = profile_dir()
         profile.mkdir(parents=True, exist_ok=True)
+        close_leftover_browsers(browser_exe, profile)
         proc = subprocess.Popen(
             [browser_exe, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
-             "--no-first-run", "--no-default-browser-check", "--new-window", "about:blank"],
+             "--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble", "--new-window", "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         login_url = f"https://{host}/member/signup/select_type?ref_url=%2F"
@@ -237,7 +320,7 @@ class LoginSession:
                             ctx.clear_cookies(name=name)
                         except Exception:  # noqa: BLE001
                             pass
-                browser.close()
+                _quit(browser)
         except LoginCancelled:
             self.status = "cancelled"
             raise
@@ -250,6 +333,8 @@ class LoginSession:
                 proc.wait(timeout=10)
             except Exception:  # noqa: BLE001
                 pass
+            # also after an error or a cancel: a window left open would block the next login
+            close_leftover_browsers(browser_exe, profile)
 
         values = {key: cookies[name] for name, key in COOKIE_ENV.items() if cookies.get(name)}
         extra = {k: cookies[k] for k in EXTRA_COOKIES if cookies.get(k)}
