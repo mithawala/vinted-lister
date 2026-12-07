@@ -20,6 +20,9 @@ Backdrop plates in ``assets/backdrops`` are AI-generated *empty* surfaces; only
 the background is generated, never the garment. Photos that use them are
 tagged as AI composites (IPTC DigitalSourceType in XMP, and ``ai_photo`` on
 Vinted) so buyers are told.
+
+AI product photos - the whole picture made by an image model from the owner's
+photo - are a separate thing, see ``aiphotos.py``.
 """
 
 from __future__ import annotations
@@ -63,6 +66,7 @@ _XMP_AI_COMPOSITE = (
     'Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/'
     'compositeWithTrainedAlgorithmicMedia"/></rdf:RDF></x:xmpmeta><?xpacket end="w"?>'
 ).encode("utf-8")
+_XMP_AI_GENERATED = _XMP_AI_COMPOSITE.replace(b"compositeWithTrainedAlgorithmicMedia", b"trainedAlgorithmicMedia")
 
 
 # --------------------------------------------------------------------------- loading
@@ -98,13 +102,14 @@ def downscale(im: Image.Image, max_side: int) -> Image.Image:
     return im.resize((max(1, round(w * s)), max(1, round(h * s))), Image.LANCZOS)
 
 
-def save_jpeg(im: Image.Image, path: Path, ai_composite: bool = False, quality: int = 92) -> None:
-    """Save without camera metadata (no GPS/EXIF leaks); tag AI composites in XMP."""
+def save_jpeg(im: Image.Image, path: Path, ai_composite: bool = False, quality: int = 92,
+              ai_generated: bool = False) -> None:
+    """Save without camera metadata (no GPS/EXIF leaks); tag AI composites and AI-generated images in XMP."""
     path.parent.mkdir(parents=True, exist_ok=True)
     kw: dict[str, Any] = {"quality": quality, "optimize": True, "progressive": True, "subsampling": 0}
-    if ai_composite:
+    if ai_composite or ai_generated:
         try:
-            im.save(path, "JPEG", xmp=_XMP_AI_COMPOSITE, **kw)
+            im.save(path, "JPEG", xmp=_XMP_AI_GENERATED if ai_generated else _XMP_AI_COMPOSITE, **kw)
             return
         except TypeError:  # very old Pillow without xmp=
             pass

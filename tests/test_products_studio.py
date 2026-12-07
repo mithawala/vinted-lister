@@ -49,6 +49,83 @@ def test_custom_order_is_kept(monkeypatch):
     assert keys[:2] == order
 
 
+def _ai_product(**kw):
+    p = _product(style="ai-concrete", ai_photos=[
+        {"file": f"ai/ai-concrete/{role}.jpg", "scene": "ai-concrete", "role": role, "source": src}
+        for role, src in (("front", "originals/01-a.jpg"), ("back", "originals/02-b.jpg"), ("label", "originals/03-c.jpg"))])
+    p.update(kw)
+    return p
+
+
+def test_ai_scene_puts_ai_photos_first_and_keeps_one_real_photo(monkeypatch):
+    monkeypatch.setattr(products, "settings", lambda: {"default_style": "studio"})
+    slots = products.resolve_slots(_ai_product())
+    assert [s["key"] for s in slots if s["included"]] == ["ai:front", "ai:back", "ai:label", "detail:1", "photo:01-a"]
+    real = {s["key"]: s for s in slots if s["kind"] == "original"}
+    assert real["photo:01-a"]["locked"] and not real["photo:02-b"]["included"]
+    assert slots[0]["original"] == "variants/01-a/original.jpg"  # compared with the owner's own photo
+    on = [s["key"] for s in products.resolve_slots(_ai_product(included=["photo:03-c"], excluded=["ai:back"])) if s["included"]]
+    assert "photo:03-c" in on and "ai:back" not in on and "photo:01-a" in on
+    assert products.resolve_slots(_product(style="ai-oak"))[0]["kind"] == "styled"  # nothing made in that scene yet
+
+
+def test_description_says_photos_are_ai_and_decor_is_not_included(monkeypatch):
+    from vinted import lister
+
+    monkeypatch.setattr(products, "settings", lambda: {"default_style": "studio"})
+    p = _ai_product(listing={"description": "Fin jacka."})
+    text = lister.compose_description(p, products.resolve_slots(p))
+    assert lister.AI_NOTE in text and lister.PROPS_NOTE in text and lister.PHOTO_NOTE not in text
+    q = _ai_product(style="ai-studio", listing={"description": "Fin jacka."},
+                    ai_photos=[{"file": "ai/ai-studio/front.jpg", "scene": "ai-studio", "role": "front"}])
+    text = lister.compose_description(q, products.resolve_slots(q))
+    assert lister.AI_NOTE in text and lister.PROPS_NOTE not in text
+
+
+def test_ai_photo_import_is_tagged_and_replaces_the_old_one(tmp_path, monkeypatch):
+    from PIL import Image
+
+    monkeypatch.setattr(products, "PRODUCTS", tmp_path)
+    monkeypatch.setattr(products, "settings", lambda: {"default_style": "ai-oak"})
+    (tmp_path / "01-jacka").mkdir()
+    Image.new("RGB", (30, 40), "navy").save(tmp_path / "gen.png")
+    p = _product(status="draft", style=None)
+    products.add_ai_photo(p, "front", "ai-oak", tmp_path / "gen.png")
+    products.add_ai_photo(p, "front", "ai-oak", tmp_path / "gen.png")
+    saved = products.load("01")
+    assert [a["file"] for a in saved["ai_photos"]] == ["ai/ai-oak/front.jpg"]
+    assert saved["ai_photos"][0]["source"] == "originals/01-a.jpg" and saved["dirty"]
+    assert b"trainedAlgorithmicMedia" in (tmp_path / "01-jacka" / "ai" / "ai-oak" / "front.jpg").read_bytes()
+
+
+def test_one_look_for_all_skips_published_and_marks_changed_drafts(tmp_path, monkeypatch):
+    monkeypatch.setattr(products, "PRODUCTS", tmp_path)
+    monkeypatch.setattr(products, "SETTINGS", tmp_path / "settings.json")
+    for pid, status, style in (("01-a", "review", "oak"), ("02-b", "draft", None), ("03-c", "published", "oak")):
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "product.json").write_text(
+            json.dumps({"id": pid, "status": status, "style": style, "photos": [], "listing": {}}), encoding="utf-8")
+    assert studio.apply_look("ai-oak") == 2
+    assert products.settings()["default_style"] == "ai-oak"
+    a, b, c = (products.load(x) for x in ("01", "02", "03"))
+    assert a["style"] is None and b["dirty"] and c["style"] == "oak"
+    with pytest.raises(ValueError):
+        studio.apply_look("nope")
+
+
+def test_ai_prompt_carries_the_brief_the_wear_and_the_hanger():
+    from vinted import aiphotos
+
+    p = _product(ai_brief={"kind": "jacket", "closed": "zipped", "front": "black quilted front panels",
+                           "label": 'a navy label reading "HOLEBROOK"', "flaws": {"label": "frayed grey stitching"}})
+    p["photos"][2]["pose"] = "hanging"
+    text = aiphotos.build_prompt(p, "label", "ai-oak")
+    assert '"HOLEBROOK"' in text and "frayed grey stitching" in text and "Remove the hanger" in text and "oak" in text
+    assert "Remove the hanger" not in aiphotos.build_prompt(p, "front", "ai-oak")
+    with pytest.raises(ValueError):
+        aiphotos.build_prompt(p, "back", "ai-oak")  # no brief for the back yet
+
+
 def test_price_strategies(monkeypatch):
     monkeypatch.setenv("VINTED_PRICE_ROUND", "10")
     band = {"min": 180, "mid": 263, "max": 410}

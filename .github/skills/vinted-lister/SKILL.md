@@ -5,9 +5,10 @@ description: >-
   when the user shares or drops photos of garments (chat or inbox/) and asks to
   "sell", "list", "lägg upp", "sälj", "gör annonser", "skapa utkast",
   "publicera", or similar. Groups photos per garment, reads brand/size/label,
-  judges condition and defects, makes studio-style product photos without ever
-  retouching the garment, fetches Vinted's recommended price, shows everything
-  in a local review page (studio) and creates drafts or publishes on Vinted.
+  judges condition and defects, makes product photos that show the garment
+  exactly as it is (studio backdrops, or AI flat-lays in an environment the
+  owner picks), fetches Vinted's recommended price, shows everything in a local
+  review page (studio) and creates drafts or publishes on Vinted.
 ---
 
 # Vinted Lister
@@ -20,12 +21,21 @@ direkt", "lägg ut dem", "kör live").
 
 Buyers must get exactly what the photos show.
 
-1. **Never generate, repaint or "fix" the garment.** Do not use image
-   generation/editing on garment photos. The photo pipeline only swaps the
-   background (garment cut out and pasted back from the original pixels) and
-   applies global light/colour, so pilling, stains, marks and wear stay visible.
-   AI image generation is only used for *empty* backdrop plates in
-   `assets/backdrops/` (listings using them are flagged `ai_photo` on Vinted).
+1. **Never repaint or "fix" the garment.** There are two kinds of product photo:
+   - *Studio photos* (`vinted photos`, step 5) only swap the background: the
+     garment is cut out and pasted back from the original pixels, with global
+     light/colour only. AI makes just the empty backdrop plates in
+     `assets/backdrops/`.
+   - *AI product photos* (step 5b, when the owner wants them) redraw the
+     owner's own photo of that exact garment as a flat-lay (front, back, label)
+     in the environment the owner picked. They are only allowed when faithful:
+     same colour, cut, panels, pockets, zips, logos, label text and size, and
+     the same wear and flaws. Nothing is added, removed or made to look newer.
+     Check every image against the photo before importing it; regenerate or
+     drop anything that differs. Never make AI versions of flaw close-ups.
+
+   Listings with any AI image are flagged `ai_photo` on Vinted, and the files
+   carry the IPTC AI tag.
 2. **Every visible flaw is disclosed**: list it in `defects`, say it plainly in
    the description, and add a close-up via `details` (box around the flaw).
    Look specifically for: pilling (noppor), stains (fläckar), marks, discolouring
@@ -40,8 +50,9 @@ Buyers must get exactly what the photos show.
    if the owner gives them; never claim "rökfritt hem", "djurfritt" etc. - that
    belongs in the owner's footer setting in the studio.
 5. At least one **unedited** photo of the whole garment is always in the
-   listing (enforced by the code), and the description gets a one-line note
-   that backgrounds are swapped but the garment is not retouched.
+   listing (enforced by the code), and the description gets a one-line note on
+   how the photos were made (backgrounds swapped, or AI-made from the owner's
+   photos of this garment, with decor not included).
 6. Check every cut-out on the product's `qa/sheet.jpg` before showing it to the
    owner (step 5). If a cut-out lost part of the garment, use the original.
 
@@ -132,6 +143,51 @@ in the composites, close-ups frame the flaw. If a photo's cut-out is wrong, set
 that photo's role to `label` (no cut-out) or the product's `style` to
 `original`, then rerun `vinted photos <id> --force`.
 
+### 5b. AI product photos in an environment (when the owner wants them)
+Phone photos of clothes on a hanger look dull; an AI flat-lay of the same
+garment sells better. The scenes are in `vinted/aiphotos.py` (Betong & solljus,
+Ekgolv & eukalyptus, Marmor & accessoarer, Linne & torkade blommor, Ljusgrå
+studio). To let the owner choose, make the front photo of one garment in every
+scene (steps 1-4 below with `--scene`). The studio then shows them side by side
+under **Miljö för AI-bilderna**. The owner taps one, which becomes the style
+for every garment not yet published, and writes "kör". Then, per garment:
+
+1. Write an `ai_brief` in English, saying what the photos show, with
+   `vinted set <id> --file brief.json`:
+   ```json
+   {"ai_brief": {
+     "kind": "jacket", "closed": "zipped up",
+     "front": "black quilted nylon front panels, black ribbed-knit sleeves, a small black logo patch on the left chest",
+     "back": "black ribbed knit all over, a quilted yoke across the shoulders",
+     "label": "black woven label reading 'HOLEBROOK' over 'SWEDEN', size tab 'L' below it",
+     "flaws": {"label": "frayed grey stitching on the inner collar"}}}
+   ```
+   Name colours exactly (navy vs black), every panel, pocket, zip and print, the
+   exact label text and size, and per photo the wear that must stay visible.
+2. `vinted ai-status` lists what is missing in the chosen scene.
+   For each missing photo, run `vinted ai-prompt <id> <front|back|label>`, which
+   prints the reference photo and the prompt. Generate the image with exactly
+   that prompt and the reference photo attached as the input image. Run several
+   at once.
+3. Compare each result with the reference in a zoomed side-by-side (≤1280 px).
+   Check:
+   - label text and size, letter for letter
+   - logos, pockets, zips and colour
+   - no hanger remnants
+   - no invented pattern or texture
+   - every flaw in the brief is still visible
+
+   If anything differs, sharpen the brief and regenerate. If the label can't be
+   made exact, skip the AI label; the real label photo is used instead.
+4. `vinted ai-import <id> <role> <file>` saves the image as
+   `products/<id>/ai/<scene>/<role>.jpg`, with metadata stripped and the AI tag
+   added. A draft that uses the scene is marked as changed.
+
+In the listing, the AI photos come first, then the real close-ups of flaws,
+then one unedited photo of the whole garment (locked). The owner's other photos
+are available but off by default. A garment with no AI photos in the scene uses
+its studio photos.
+
 ### 6. Price
 `vinted price all` uploads the hero photo the way the upload form does and asks
 Vinted for its recommended price band (min/mid/max) and similar sold items.
@@ -148,12 +204,14 @@ recommendation (the draft is marked changed; `vinted upload <id>` updates it).
 ### 7. Let the owner review
 Make sure the studio runs (`vinted studio`, default http://127.0.0.1:8765/,
 keep it running in the background) and give the owner the link - always the
-`127.0.0.1` URL; the owner's own tunnel makes it reachable from the phone. Per
-garment they can pick a style (studio colours or AI backdrops), reorder/drop
-photos, compare any photo with the original, edit title/price/condition/package
-size/description, and press **Spara som utkast på Vinted** or **Publicera
-direkt**; the top bar has **Spara alla N som utkast** and **Publicera alla
-utkast**. Everything autosaves to `product.json`. If the session is missing,
+`127.0.0.1` URL; the owner's own tunnel makes it reachable from the phone. At
+the top they pick the environment for the AI photos (step 5b). Per garment they
+can pick a style (AI environment, studio colours or AI backdrops), reorder or
+drop photos, and compare any photo with the original. They can edit the title,
+price, condition, package size and description, then press **Spara som utkast
+på Vinted** or **Publicera direkt**. The top bar has **Spara alla N som
+utkast** (also updates changed drafts) and **Publicera alla utkast**.
+Everything autosaves to `product.json`. If the session is missing,
 the owner logs in from the studio itself (the login window on the PC is
 streamed to the page, so it works from the phone). If the owner wants to skip
 review, go to step 8.
@@ -183,6 +241,9 @@ vinted sheet [files]                      numbered contact sheets -> .preview/
 vinted new --slug S --photo F ... [--roles ..] [--poses ..] [--file J]
 vinted set <id> --file J                  merge JSON into product.json
 vinted photos <id|all> [--force]          variants, close-ups, QA sheet
+vinted ai-status [--scene S]              AI photos per garment in the chosen environment
+vinted ai-prompt <id> <role> [--scene S]  reference photo + prompt for one AI photo
+vinted ai-import <id> <role> <file> [--scene S]   add a checked AI photo
 vinted show <id> | list                   inspect products
 vinted price <id|all> [--force]           Vinted's recommended price + similar sold
 vinted studio [--port 8765]               local review page

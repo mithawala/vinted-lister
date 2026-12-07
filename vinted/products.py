@@ -5,6 +5,7 @@
       source/           the raw files exactly as they came in (HEIC/PNG/JPG)
       originals/        upright JPEG copies, camera metadata (GPS!) stripped
       variants/<photo>/ original.jpg + one composite per style (see photos.py)
+      ai/<scene>/       AI product photos (front/back/label) made from the photos (see aiphotos.py)
       details/          defect/detail close-ups cropped from the originals
       qa/               mask overlays and a contact sheet for checking cut-outs
       thumbs/           small previews for the studio page
@@ -24,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from . import aiphotos as aiph
 from . import photos as ph
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -354,12 +356,45 @@ def make_sheet(product: dict[str, Any]) -> Path:
     return ph.contact_sheet(cells, d / "qa" / "sheet.jpg", cols=4, cell_w=310)
 
 
+def ai_set(product: dict[str, Any], scene: str) -> dict[str, dict[str, Any]]:
+    """The product's AI photos in a scene, by role."""
+    return {a["role"]: a for a in product.get("ai_photos") or [] if a.get("scene") == scene}
+
+
+def add_ai_photo(product: dict[str, Any], role: str, scene: str, src: str | Path) -> dict[str, Any]:
+    """Import a generated image as the product's AI photo for ``role`` in ``scene``
+    (``ai/<scene>/<role>.jpg``, metadata stripped, tagged as AI-generated)."""
+    if role not in aiph.ROLES:
+        raise ValueError(f"role must be one of {', '.join(aiph.ROLES)}")
+    if scene not in aiph.SCENES:
+        raise ValueError(f"scene must be one of {', '.join(aiph.SCENES)}")
+    ref = aiph.reference(product, role)
+    rel = f"ai/{scene}/{role}.jpg"
+    ph.save_jpeg(ph.load_image(src), folder(product) / rel, ai_generated=True)
+    entry = {"file": rel, "scene": scene, "role": role, "source": ref["file"] if ref else None, "added": now_iso()}
+    others = [a for a in product.get("ai_photos") or [] if (a.get("scene"), a.get("role")) != (scene, role)]
+    product["ai_photos"] = others + [entry]
+    if product.get("status") == "draft" and (product.get("style") or settings()["default_style"]) == scene:
+        product["dirty"] = True
+    save(product)
+    return entry
+
+
 def resolve_slots(product: dict[str, Any], style: Optional[str] = None) -> list[dict[str, Any]]:
     """The listing's photo list for a style, honouring the user's order and exclusions.
 
     Guarantees at least one unedited photo of the whole garment is included.
+    With an AI scene the AI photos come first, then close-ups; the owner's own
+    photos follow, off by default except one unedited photo of the whole
+    garment, which always stays (``default_on``/``included`` handle that).
+    A scene without AI photos for this product falls back to the studio photos.
     """
     style = style or product.get("style") or settings()["default_style"]
+    if style in aiph.SCENES:
+        ai = ai_set(product, style)
+        if ai:
+            return _finish_slots(product, _ai_slots(product, style, ai))
+        style = ph.DEFAULT_STYLE
     slots: list[dict[str, Any]] = []
     first_whole: Optional[dict[str, Any]] = None
     for p in product["photos"]:
@@ -376,11 +411,7 @@ def resolve_slots(product: dict[str, Any], style: Optional[str] = None) -> list[
         slots.append(slot)
         if role in CUTOUT_ROLES and first_whole is None:
             first_whole = slot
-    for i, det in enumerate(product.get("details") or []):
-        if det.get("file"):
-            slots.append({"key": f"detail:{i + 1}", "role": "detail", "file": det["file"], "original": det["file"],
-                          "source": det["photo"], "kind": "detail", "style": ph.ORIGINAL, "ai": False,
-                          "label": det.get("label", "")})
+    slots += _detail_slots(product)
     whole_unedited = [s for s in slots if s["kind"] == "original" and s["role"] in CUTOUT_ROLES]
     if not whole_unedited and first_whole is not None:
         slots.append({**first_whole, "key": f"unedited:{first_whole['key'].split(':', 1)[1]}",
@@ -395,13 +426,49 @@ def resolve_slots(product: dict[str, Any], style: Optional[str] = None) -> list[
         return ROLE_ORDER.get(s["role"], 5)
 
     slots = [s for _, s in sorted(enumerate(slots), key=lambda t: (default_rank(t[1]), t[0]))]
+    return _finish_slots(product, slots)
+
+
+def _detail_slots(product: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{"key": f"detail:{i + 1}", "role": "detail", "file": det["file"], "original": det["file"],
+             "source": det["photo"], "kind": "detail", "style": ph.ORIGINAL, "ai": False, "label": det.get("label", "")}
+            for i, det in enumerate(product.get("details") or []) if det.get("file")]
+
+
+def _ai_slots(product: dict[str, Any], scene: str, ai: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """AI photos (front, back, label), close-ups, then the owner's photos (unedited, off by default)."""
+    slots = []
+    for role in aiph.ROLES:
+        a = ai.get(role)
+        if a:
+            src = a.get("source")
+            original = f"variants/{Path(src).stem}/original.jpg" if src else a["file"]
+            slots.append({"key": f"ai:{role}", "role": role, "file": a["file"], "original": original, "source": src,
+                          "kind": "ai", "style": scene, "ai": True, "label": ""})
+    slots += _detail_slots(product)
+    real = []
+    for p in product["photos"]:
+        stem = Path(p["file"]).stem
+        f = f"variants/{stem}/original.jpg"
+        role = p.get("role", "other")
+        real.append({"key": f"photo:{stem}", "role": role, "file": f, "original": f, "source": p["file"],
+                     "kind": "original", "style": ph.ORIGINAL, "ai": False,
+                     "default_on": role in aiph.ROLES and role not in ai})
+    real.sort(key=lambda s: ROLE_ORDER.get(s["role"], 5))
+    return slots + real
+
+
+def _finish_slots(product: dict[str, Any], slots: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The user's order and choices, the always-one-unedited-photo rule and Vinted's photo limit."""
     order = product.get("order") or []
     rank = {k: i for i, k in enumerate(order)}
     indexed = sorted(enumerate(slots), key=lambda t: rank.get(t[1]["key"], len(order) + t[0]))
     slots = [s for _, s in indexed]
     excluded = set(product.get("excluded") or [])
+    included = set(product.get("included") or [])
     for s in slots:
-        s["included"] = s["key"] not in excluded
+        s.setdefault("default_on", True)
+        s["included"] = s["key"] not in excluded if s["default_on"] else s["key"] in included
         s["locked"] = False
     if not any(s["included"] and s["kind"] == "original" and s["role"] in CUTOUT_ROLES for s in slots):
         for s in slots:

@@ -32,6 +32,18 @@ main{max-width:1180px;margin:0 auto;padding:14px}
 .auth small{flex-basis:100%;color:var(--red)}
 .bulk{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:10px 14px;margin-bottom:14px}
 .bulk[hidden]{display:none}
+.looks{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:12px 14px 10px;margin-bottom:14px}
+.looks[hidden]{display:none}
+.looks h2{font-size:15px;margin:0 0 2px}
+.looks p{margin:0 0 10px;font-size:13px;color:var(--muted)}
+.look-row{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+.look{flex:0 0 auto;width:146px;border:2px solid transparent;background:none;padding:0;border-radius:12px;text-align:left;scroll-snap-align:start;color:inherit}
+.look img{width:142px;height:189px;object-fit:cover;border-radius:10px;display:block;background:#eee}
+.look span{display:block;font-size:12.5px;line-height:1.25;margin:5px 4px 0}
+.look small{display:block;font-size:11px;color:var(--muted);margin:1px 4px 3px}
+.look[aria-pressed=true]{border-color:var(--accent)}
+.look[aria-pressed=true] span{font-weight:600}
+.ai-note{font-size:12.5px;background:#efe9ff;color:#4a2f9e;border-radius:10px;padding:8px 10px;margin:0 0 10px}
 .login{position:fixed;inset:0;z-index:25;background:#1d1d1b;color:#fff;display:flex;flex-direction:column;align-items:center;padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
 .login[hidden]{display:none}
 .login-bar{width:100%;max-width:520px;display:flex;align-items:center;gap:8px;padding:2px 2px 8px}
@@ -123,6 +135,7 @@ details.sold{font-size:13px;margin-bottom:12px}details.sold ul{margin:6px 0 0;pa
 </div></header>
 <main>
   <div class="auth" id="auth" hidden></div>
+  <section class="looks" id="looks" hidden></section>
   <div class="bulk" id="bulk" hidden></div>
   <section class="settings" id="settings" hidden></section>
   <div id="list"></div>
@@ -177,7 +190,22 @@ function render() {
     `<p class="empty">${S.products.length ? "Inget här just nu." : "Inga plagg ännu – lägg bilder i <b>inbox</b> och be Copilot att köra."}</p>`;
   renderAuth();
   renderBulk();
+  renderLooks();
   renderSettings();
+}
+
+function renderLooks() {
+  const el = $("#looks"), looks = S.looks || [];
+  const open = S.products.filter((p) => p.status !== "published");
+  if (looks.length < 2 || !open.length || tab === "published") { el.hidden = true; return; }
+  el.hidden = false;
+  const cur = looks.find((l) => l.key === (S.settings || {}).default_style);
+  const info = !cur ? "Tryck på den miljö du gillar mest. Den gäller sedan alla plagg. Plagget är samma i alla – bara miljön skiljer."
+    : cur.ready >= cur.total ? `<b>${esc(cur.label)}</b> är vald, och alla ${cur.total} plagg har AI-bilder i den ✓`
+    : `<b>${esc(cur.label)}</b> är vald. Skriv <b>kör</b> till Copilot i chatten, så gör jag fram-, bak- och etikettbild i den här miljön för ${cur.ready ? "resten av plaggen" : `alla ${cur.total} plagg`}.`;
+  el.innerHTML = `<h2>Miljö för AI-bilderna</h2><p>${info}</p>
+    <div class="look-row">${looks.map((l) => `<button class="look" data-look="${esc(l.key)}" aria-pressed="${!!cur && l.key === cur.key}">
+      <img loading="lazy" src="${esc(l.thumb)}" alt=""><span>${esc(l.label)}</span>${l.ready ? `<small>${l.ready}/${l.total} plagg klara</small>` : ""}</button>`).join("")}</div>`;
 }
 
 function renderAuth() {
@@ -191,22 +219,26 @@ function renderAuth() {
 }
 
 let bulkRunning = false;
+// "Spara" covers garments in review and drafts changed since they were saved (e.g. new AI photos)
+const toSave = () => S.products.filter((p) => p.status === "review" || (p.status === "draft" && p.dirty));
 function renderBulk() {
   const A = S.auth || {}, el = $("#bulk");
   const review = S.products.filter((p) => p.status === "review");
+  const save = toSave(), changed = save.length - review.length;
   const drafts = S.products.filter((p) => p.status === "draft");
-  if (!A.logged_in || (!review.length && !drafts.length)) { el.hidden = true; return; }
+  if (!A.logged_in || (!save.length && !drafts.length)) { el.hidden = true; return; }
   el.hidden = false;
   const missing = review.filter((p) => !p.listing.price).length;
   const info = bulkRunning ? "Arbetar…" : A.pricing ? `Hämtar Vinteds pris (${missing} kvar)…`
-    : review.length ? `${review.length} plagg att granska` : `${drafts.length} utkast på Vinted`;
+    : review.length ? `${review.length} plagg att granska` : changed ? `${changed} utkast är ändrade` : `${drafts.length} utkast på Vinted`;
+  const saveLabel = !review.length ? `Uppdatera ${changed} utkast` : changed ? `Spara alla ${save.length} som utkast` : `Spara alla ${review.length} som utkast`;
   el.innerHTML = `<span>${info}</span><span>` +
-    (review.length ? `<button class="btn primary" data-bulk="draft" ${bulkRunning ? "disabled" : ""}>Spara alla ${review.length} som utkast</button> ` : "") +
+    (save.length ? `<button class="btn primary" data-bulk="draft" ${bulkRunning ? "disabled" : ""}>${saveLabel}</button> ` : "") +
     (drafts.length ? `<button class="btn" data-bulk="publish" ${bulkRunning ? "disabled" : ""}>Publicera alla ${drafts.length} utkast</button>` : "") + `</span>`;
 }
 
 async function runBulk(action) {
-  const list = S.products.filter((p) => p.status === (action === "draft" ? "review" : "draft"));
+  const list = action === "draft" ? toSave() : S.products.filter((p) => p.status === "draft");
   if (!list.length) return;
   if (action === "publish" && !confirm(`Publicera ${list.length} annonser på Vinted nu? De blir synliga för alla direkt.`)) return;
   bulkRunning = true; renderBulk();
@@ -229,11 +261,11 @@ function card(p) {
   const hero = included[0] || p.slots[0];
   const statusChip = `<span class="chip st-${p.status}">${STATUS[p.status] || p.status}</span>` + (p.dirty ? ` <span class="chip st-dirty">Ändrad – ej uppdaterad på Vinted</span>` : "");
   const styles = p.styles.map((s) => `<button class="style-chip" data-style="${esc(s.key)}" aria-pressed="${s.key === p.style}">
-      <img loading="lazy" src="${esc(s.thumb)}" alt=""><span>${esc(s.label)}</span>${s.ai ? "<em>AI-bakgrund</em>" : ""}</button>`).join("");
+      <img loading="lazy" src="${esc(s.thumb)}" alt=""><span>${esc(s.label)}</span>${s.kind === "ai" ? "<em>AI-bild</em>" : s.ai ? "<em>AI-bakgrund</em>" : ""}</button>`).join("");
   let n = 0;
   const strip = p.slots.map((s, i) => {
     const num = s.included ? ++n : "";
-    const tag = s.kind === "detail" ? `<span class="tag det">Närbild</span>` : s.kind === "original" ? `<span class="tag orig">Original</span>` : s.ai ? `<span class="tag ai">AI-bakgrund</span>` : "";
+    const tag = s.kind === "ai" ? `<span class="tag ai">AI-bild</span>` : s.kind === "detail" ? `<span class="tag det">Närbild</span>` : s.kind === "original" ? `<span class="tag orig">Original</span>` : s.ai ? `<span class="tag ai">AI-bakgrund</span>` : "";
     return `<li class="slot ${s.included ? "" : "excluded"}" data-key="${esc(s.key)}">
       <img loading="lazy" src="${esc(s.thumb)}" alt="${esc(s.label || s.role || "")}" data-open="${i}">
       ${num ? `<span class="badge">${num}</span>` : ""}${tag}
@@ -269,14 +301,22 @@ function card(p) {
       <button class="btn" data-action="publish" ${isBusy ? "disabled" : ""}>Publicera direkt</button>`;
   }
   const ro = p.status === "published" ? "disabled" : "";
+  const A = p.ai_scene;
+  const aiNote = !A || p.status === "published" ? "" : !A.active
+    ? `<p class="ai-note">Inga AI-bilder i miljön <b>${esc(A.label)}</b> för plagget än – studiofotona visas så länge. Skriv <b>kör</b> till Copilot i chatten.</p>`
+    : A.missing.length ? `<p class="ai-note">AI-bild saknas för: ${esc(A.missing.join(", "))}. Skriv <b>kör</b> till Copilot i chatten.</p>` : "";
+  const hint = p.slots.some((s) => s.kind === "ai" && s.included)
+    ? "AI-bilderna är gjorda från dina foton och märks som AI på Vinted. Ett oredigerat foto och närbilder på defekter följer alltid med. Tryck på en bild för att jämföra med ditt foto."
+    : "Plagget är aldrig retuscherat. Minst ett oredigerat originalfoto följer alltid med. Tryck på en bild för att jämföra med originalet.";
   return `<article class="card" data-id="${esc(p.id)}">
     <header class="card-head"><span class="num">#${esc(p.id.split("-")[0])}</span><h2>${esc(L.title || p.id)}</h2>${statusChip}</header>
     <div class="card-body">
       <section class="media">
         <button class="hero" data-open="${p.slots.indexOf(hero)}" aria-label="Visa stor bild"><img src="${esc(hero ? hero.thumb : "")}" alt=""></button>
+        ${aiNote}
         <div class="section-label">Stil för alla bilder</div><div class="styles">${styles}</div>
         <div class="section-label">Bilder i annonsen (${included.length})</div><ol class="strip">${strip}</ol>
-        <p class="hint">Plagget är aldrig retuscherat. Minst ett oredigerat originalfoto följer alltid med. Tryck på en bild för att jämföra med originalet.</p>
+        <p class="hint">${hint}</p>
       </section>
       <section class="fields">
         ${p.defects.length ? `<div class="defects"><strong>Synliga defekter (nämns i texten och syns på bilderna)</strong><ul>${p.defects.map((d) => `<li>${esc(d)}</li>`).join("")}</ul></div>` : ""}
@@ -303,10 +343,10 @@ function card(p) {
 
 function renderSettings() {
   const st = S.settings || {};
-  const opts = S.styles.map((s) => `<option value="${s.key}" ${s.key === st.default_style ? "selected" : ""}>${esc(s.label)}${s.ai ? " (AI-bakgrund)" : ""}</option>`).join("");
+  const opts = S.styles.map((s) => `<option value="${s.key}" ${s.key === st.default_style ? "selected" : ""}>${esc(s.label)}${s.kind === "ai" ? " (AI-bild)" : s.ai ? " (AI-bakgrund)" : ""}</option>`).join("");
   $("#settings").innerHTML = `
     <div class="field"><label for="set-style">Standardstil (gäller plagg där du inte valt egen stil)</label><select id="set-style" data-setting="default_style">${opts}</select></div>
-    <div class="field"><label><input type="checkbox" data-setting="photo_note" ${st.photo_note === false ? "" : "checked"}>Skriv i beskrivningen att bakgrunden är bytt men plagget oretuscherat</label></div>
+    <div class="field"><label><input type="checkbox" data-setting="photo_note" ${st.photo_note === false ? "" : "checked"}>Skriv i beskrivningen hur bilderna är gjorda (AI-bilder eller bytt bakgrund)</label></div>
     <div class="field"><label for="set-footer">Fast text sist i varje beskrivning (t.ex. "Rökfritt hem. Samfraktar gärna!")</label><textarea id="set-footer" data-setting="description_footer" style="min-height:70px">${esc(st.description_footer || "")}</textarea></div>`;
 }
 
@@ -346,6 +386,12 @@ document.addEventListener("click", async (ev) => {
   if (t.hasAttribute("data-login")) { t.disabled = true; startLogin().catch((e) => { t.disabled = false; toast(e.message); }); return; }
   if (t.hasAttribute("data-login-open")) { openLogin(); return; }
   if (t.dataset.bulk) { runBulk(t.dataset.bulk); return; }
+  if (t.dataset.look) {
+    const label = ((S.looks || []).find((l) => l.key === t.dataset.look) || {}).label || "";
+    try { await api("PUT", "/api/look", {style: t.dataset.look}); await load(true); toast(`${label} vald för alla plagg ✓`); }
+    catch (e) { toast(e.message); }
+    return;
+  }
   const cardEl = t.closest(".card"); if (!cardEl) return;
   const id = cardEl.dataset.id, p = byId(id);
   if (t.dataset.open !== undefined) { openLightbox(p, Number(t.dataset.open)); return; }
@@ -359,8 +405,11 @@ document.addEventListener("click", async (ev) => {
       const j = i + Number(t.dataset.move); if (j < 0 || j >= keys.length) return;
       [keys[i], keys[j]] = [keys[j], keys[i]]; patch(id, {order: keys});
     } else {
-      const ex = new Set(p.slots.filter((s) => !s.included).map((s) => s.key));
-      ex.has(key) ? ex.delete(key) : ex.add(key); patch(id, {excluded: [...ex]});
+      // photos that are on by default are switched off via "excluded", the others on via "included"
+      const ex = new Set(p.slots.filter((s) => s.default_on !== false && !s.included).map((s) => s.key));
+      const inc = new Set(p.slots.filter((s) => s.default_on === false && s.included && !s.locked).map((s) => s.key));
+      const set = p.slots[i].default_on === false ? inc : ex;
+      set.has(key) ? set.delete(key) : set.add(key); patch(id, {excluded: [...ex], included: [...inc]});
     }
     return;
   }
@@ -412,9 +461,9 @@ let LB = {p: null, i: 0, compare: false};
 function openLightbox(p, i) { LB = {p, i: Math.max(0, i), compare: false}; $("#lightbox").hidden = false; drawLightbox(); }
 function drawLightbox() {
   const s = LB.p.slots[LB.i]; if (!s) return;
-  const kind = s.kind === "detail" ? "Närbild från originalfotot" : s.kind === "original" ? "Originalfoto (bara ljuset justerat)" : (s.ai ? "AI-genererad bakgrund – plagget är originalfotot" : "Bytt bakgrund – plagget är originalfotot");
+  const kind = s.kind === "ai" ? "AI-bild gjord från ditt foto – tryck Jämför för att se ditt foto bredvid" : s.kind === "detail" ? "Närbild från originalfotot" : s.kind === "original" ? "Originalfoto (bara ljuset justerat)" : (s.ai ? "AI-genererad bakgrund – plagget är originalfotot" : "Bytt bakgrund – plagget är originalfotot");
   $("#lb-cap").textContent = `Bild ${LB.i + 1}/${LB.p.slots.length} · ${kind}${s.label ? " · " + s.label : ""}`;
-  const canCompare = s.kind === "styled";
+  const canCompare = (s.kind === "styled" || s.kind === "ai") && s.original_url !== s.url;
   $("#lb-compare").hidden = !canCompare;
   $("#lb-compare").textContent = LB.compare ? "Visa en bild" : "Jämför med original";
   const stage = $("#lb-stage"); stage.classList.toggle("compare", LB.compare && canCompare);

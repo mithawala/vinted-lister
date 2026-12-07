@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
 
+from . import aiphotos as aiph
 from . import photos as ph
 from . import products
 from .client import VintedError
@@ -121,9 +122,58 @@ def _q(text: str) -> str:
 
 
 def style_list() -> list[dict[str, Any]]:
-    out = [{"key": k, "label": v["label"], "ai": bool(v["ai"])} for k, v in ph.STYLES.items()]
-    out.append({"key": ph.ORIGINAL, "label": "Originalfoto", "ai": False})
+    out = [{"key": k, "label": v["label"], "ai": True, "kind": "ai"} for k, v in aiph.SCENES.items()]
+    out += [{"key": k, "label": v["label"], "ai": bool(v["ai"]), "kind": "backdrop"} for k, v in ph.STYLES.items()]
+    out.append({"key": ph.ORIGINAL, "label": "Originalfoto", "ai": False, "kind": "backdrop"})
     return out
+
+
+def _known_style(style: Any) -> bool:
+    return style == ph.ORIGINAL or style in ph.STYLES or style in aiph.SCENES
+
+
+def looks(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One preview per AI scene for the scene picker - from the same garment where possible."""
+    open_items = [p for p in items if p.get("status") != "published"]
+    fronts = {p["id"]: {a["scene"]: a["file"] for a in p.get("ai_photos") or [] if a.get("role") == "front"}
+              for p in items}
+    showcase = max(fronts, key=lambda pid: len(fronts[pid]), default=None)
+    out = []
+    for scene, spec in aiph.SCENES.items():
+        pid = showcase if showcase and scene in fronts[showcase] else next(
+            (i for i, f in fronts.items() if scene in f), None)
+        if pid is None:
+            continue
+        ready = sum(1 for p in open_items if not aiph.missing(p, scene))
+        out.append({"key": scene, "label": spec["label"], "ready": ready, "total": len(open_items),
+                    "thumb": f"/thumb/{_q(pid)}/{_q(fronts[pid][scene])}"})
+    return out
+
+
+def apply_look(style: Any) -> int:
+    """One look for every garment that is not published yet: it becomes the default
+    and per-garment choices are cleared. Drafts whose photos change are marked as changed."""
+    if not _known_style(style):
+        raise ValueError("okänd stil")
+    old_default = products.settings()["default_style"]
+    products.save_settings({"default_style": style})
+    changed = 0
+    for item in products.all_products():
+        if item.get("status") == "published":
+            continue
+        lock = product_lock(item["id"])
+        if not lock.acquire(timeout=120):
+            continue
+        try:
+            product = products.load(item["id"])
+            if (product.get("style") or old_default) != style:
+                products.update(product, {"style": None})
+                changed += 1
+            product["style"] = None
+            products.save(product)
+        finally:
+            lock.release()
+    return changed
 
 
 def view(product: dict[str, Any]) -> dict[str, Any]:
@@ -133,6 +183,11 @@ def view(product: dict[str, Any]) -> dict[str, Any]:
     style = product.get("style") or cfg["default_style"]
     hero = next((p for p in product["photos"] if p.get("variants")), product["photos"][0] if product["photos"] else None)
     previews = []
+    for scene, spec in aiph.SCENES.items():
+        front = products.ai_set(product, scene).get("front")
+        if front:
+            previews.append({"key": scene, "label": spec["label"], "ai": True, "kind": "ai",
+                             "thumb": f"/thumb/{_q(pid)}/{_q(front['file'])}"})
     if hero:
         stem = Path(hero["file"]).stem
         available = []
@@ -144,7 +199,12 @@ def view(product: dict[str, Any]) -> dict[str, Any]:
             file = f"variants/{stem}/{key if key in (hero.get('variants') or []) else ph.ORIGINAL}.jpg"
             label = "Originalfoto" if key == ph.ORIGINAL else ph.STYLES[key]["label"]
             previews.append({"key": key, "label": label, "ai": bool(ph.STYLES.get(key, {}).get("ai")),
-                             "thumb": f"/thumb/{_q(pid)}/{_q(file)}"})
+                             "kind": "backdrop", "thumb": f"/thumb/{_q(pid)}/{_q(file)}"})
+    ai_scene = None
+    if style in aiph.SCENES:
+        ai_scene = {"key": style, "label": aiph.SCENES[style]["label"],
+                    "active": bool(products.ai_set(product, style)),
+                    "missing": [aiph.ROLE_NAMES[r] for r in aiph.missing(product, style)]}
     return {
         "id": pid,
         "status": product.get("status", "review"),
@@ -155,6 +215,7 @@ def view(product: dict[str, Any]) -> dict[str, Any]:
         "warnings": product.get("warnings") or [],
         "style": style,
         "styles": previews,
+        "ai_scene": ai_scene,
         "slots": [
             dict(s, url=f"/media/{_q(pid)}/{_q(s['file'])}", thumb=f"/thumb/{_q(pid)}/{_q(s['file'])}",
                  original_url=f"/media/{_q(pid)}/{_q(s['original'])}")
@@ -169,10 +230,12 @@ def view(product: dict[str, Any]) -> dict[str, Any]:
 def state() -> dict[str, Any]:
     items = products.all_products()
     auth = auth_state()
-    rev = "|".join(f"{p['id']}@{p.get('updated', '')}" for p in items) + json.dumps(auth)
+    cfg = products.settings()
+    rev = "|".join(f"{p['id']}@{p.get('updated', '')}" for p in items) + json.dumps(auth) + json.dumps(cfg)
     return {
-        "settings": products.settings(),
+        "settings": cfg,
         "styles": style_list(),
+        "looks": looks(items),
         "conditions": [{"key": k, "label": v[1]} for k, v in products.CONDITIONS.items()],
         "packages": [{"key": k, "label": v} for k, v in products.PACKAGE_SIZES.items()],
         "products": [view(p) for p in items],
@@ -199,10 +262,10 @@ def apply_edit(product: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         changes["listing"] = clean
     if "style" in body:
         st = body["style"]
-        if st is not None and st != ph.ORIGINAL and st not in ph.STYLES:
+        if st is not None and not _known_style(st):
             raise ValueError("okänd stil")
         changes["style"] = st
-    for key in ("order", "excluded"):
+    for key in ("order", "excluded", "included"):
         if key in body:
             v = body[key]
             if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
@@ -355,9 +418,11 @@ class Handler(BaseHTTPRequestHandler):
             body = self._body()
             if parts == ["api", "settings"]:
                 allowed = {k: body[k] for k in ("default_style", "description_footer", "photo_note") if k in body}
-                if "default_style" in allowed and allowed["default_style"] not in (*ph.STYLES, ph.ORIGINAL):
+                if "default_style" in allowed and not _known_style(allowed["default_style"]):
                     raise ValueError("okänd stil")
                 return self._json(200, {"settings": products.save_settings(allowed)})
+            if parts == ["api", "look"]:
+                return self._json(200, {"changed": apply_look(body.get("style"))})
             if len(parts) == 3 and parts[:2] == ["api", "products"]:
                 pid = products.load(parts[2])["id"]
                 lock = product_lock(pid)

@@ -249,6 +249,48 @@ def cmd_photos(a) -> None:
         print(f"  sheet: {products.folder(product) / 'qa' / 'sheet.jpg'}")
 
 
+def _ai_scene(scene) -> str:
+    from . import aiphotos, products
+
+    scene = scene or products.settings()["default_style"]
+    if scene not in aiphotos.SCENES:
+        sys.exit(f"no AI scene chosen (studio look is {scene!r}); pass --scene, one of: {', '.join(aiphotos.SCENES)}")
+    return scene
+
+
+def cmd_ai_status(a) -> None:
+    from . import aiphotos, products
+
+    scene = _ai_scene(a.scene)
+    print(f"scene: {scene} ({aiphotos.SCENES[scene]['label']})")
+    for p in products.all_products():
+        if p.get("status") == "published":
+            continue
+        have = products.ai_set(p, scene)
+        cells = " ".join(f"{r}:{'ok' if r in have else '--'}" for r in aiphotos.ROLES if aiphotos.reference(p, r))
+        print(f"  {p['id']:34} {cells}{'' if p.get('ai_brief') else '   (no ai_brief yet)'}")
+
+
+def cmd_ai_prompt(a) -> None:
+    from . import aiphotos, products
+
+    p = products.load(a.product)
+    scene = _ai_scene(a.scene)
+    prompt = aiphotos.build_prompt(p, a.role, scene)
+    ref = aiphotos.reference(p, a.role)
+    variant = products.folder(p) / "variants" / Path(ref["file"]).stem / "original.jpg"
+    print(f"reference: {variant if variant.exists() else products.folder(p) / ref['file']}")
+    print(prompt)
+
+
+def cmd_ai_import(a) -> None:
+    from . import products
+
+    p = products.load(a.product)
+    entry = products.add_ai_photo(p, a.role, _ai_scene(a.scene), a.file)
+    print(f"{p['id']}: {entry['file']}")
+
+
 def cmd_show(a) -> None:
     from . import lister, products
 
@@ -531,6 +573,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("photos", help="make the photo variants for products (or 'all')")
     sp.add_argument("products", nargs="+"); sp.add_argument("--force", action="store_true")
     sp.set_defaults(func=cmd_photos)
+    sp = sub.add_parser("ai-status", help="which AI photos (front/back/label) exist in the chosen scene")
+    sp.add_argument("--scene", help="default: the look chosen in the studio"); sp.set_defaults(func=cmd_ai_status)
+    sp = sub.add_parser("ai-prompt", help="reference photo + prompt for one AI photo")
+    sp.add_argument("product"); sp.add_argument("role", choices=["front", "back", "label"])
+    sp.add_argument("--scene", help="default: the look chosen in the studio"); sp.set_defaults(func=cmd_ai_prompt)
+    sp = sub.add_parser("ai-import", help="add a generated image as the product's AI photo")
+    sp.add_argument("product"); sp.add_argument("role", choices=["front", "back", "label"]); sp.add_argument("file")
+    sp.add_argument("--scene", help="default: the look chosen in the studio"); sp.set_defaults(func=cmd_ai_import)
     sp = sub.add_parser("show", help="show a product as it will be listed")
     sp.add_argument("product"); sp.set_defaults(func=cmd_show)
     sub.add_parser("list", help="list products and their status").set_defaults(func=cmd_list)

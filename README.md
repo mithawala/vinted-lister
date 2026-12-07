@@ -4,9 +4,11 @@
 
 Share everyday phone photos of clothes and get honest, good-looking Vinted
 listings. An AI coding agent (e.g. GitHub Copilot) reads the labels, judges the
-condition, writes the listing and asks Vinted for its recommended price. A local
-photo studio turns the photos into clean product shots **without ever
-retouching the garment**. You check everything on one page, then save drafts or
+condition, writes the listing and asks Vinted for its recommended price. It
+turns the photos into clean product shots: either the garment on a studio
+backdrop, or an AI flat-lay of that exact garment in an environment you pick
+(front, back and label). Both are checked so that nothing on the garment is
+changed or hidden. You check everything on one page, then save drafts or
 publish.
 
 > **Unofficial.** Vinted has no public API. This project talks to Vinted's
@@ -20,10 +22,11 @@ publish.
    per garment, any order. A photo of the size/brand label and close-ups of any
    flaws help.
 2. Tell the agent, e.g. *"lägg upp dem som utkast"* / *"list these as drafts"*.
-3. Open the studio at <http://127.0.0.1:8765/> (works on a phone too): pick a
-   look per garment, check title, price, package size and text, then press
-   **Spara som utkast på Vinted** or **Publicera direkt** - or **Spara alla som
-   utkast** for the whole batch. Or just tell the agent to publish.
+3. Open the studio at <http://127.0.0.1:8765/> (works on a phone too). Pick the
+   environment for the AI photos (or a studio look per garment), and check the
+   title, price, package size and text. Then press **Spara som utkast på
+   Vinted** or **Publicera direkt**, or **Spara alla som utkast** for the whole
+   batch. Or just tell the agent to publish.
 
 The agent's full workflow lives in
 [.github/skills/vinted-lister/SKILL.md](.github/skills/vinted-lister/SKILL.md).
@@ -32,7 +35,8 @@ The agent's full workflow lives in
 
 ![Example with a synthetic test photo: phone photo, studio, AI backdrop and close-ups of the stain and pilling](docs/before-after.jpg)
 
-Clean photos sell, but they must not mislead:
+Clean photos sell, but they must not mislead. **Studio photos** never touch the
+garment:
 
 - **The garment is never retouched.** It is cut out with a local segmentation
   model (BiRefNet via [rembg](https://github.com/danielgatis/rembg)) and pasted
@@ -42,18 +46,41 @@ Clean photos sell, but they must not mislead:
 - **Nothing on the garment can disappear.** Holes in the cut-out mask (a logo,
   a stain) are refilled from the original, and the garment body is forced fully
   opaque so the backdrop never shows through it.
+- **AI only makes the empty backdrops** (light oak floor, linen, concrete, white
+  wall in [assets/backdrops](assets/backdrops)).
+
+**AI product photos** go further. A photo of a jacket on a hanger rarely looks
+good, so the agent can have an image model redraw *your photo of that exact
+garment* as a flat-lay: front, back and label, in an environment you pick in
+the studio (concrete & sunlight, oak & eucalyptus, marble & accessories, linen
+& dried flowers, or a plain grey studio). They are allowed only when they are
+faithful:
+
+- The prompt is written from what your photos show (colours, panels, pockets,
+  zips, prints, the exact label text and size), and it names the wear and flaws
+  that must stay visible. It asks for nothing to be added, removed or made to
+  look newer.
+- The agent compares every image with your photo (label text letter for letter,
+  logos, colour, invented textures, hanger remnants, flaws) and regenerates or
+  drops anything that differs. You can compare them yourself in the studio
+  with one tap.
+- Close-ups of flaws are never AI. They stay real crops of your photos.
+
+Whichever photos you use:
+
 - **Flaws get close-ups** cropped straight from the original photo, and the
   description names them.
-- **Every listing keeps an unedited photo**, and the description notes that
-  backgrounds are swapped but the garment is not retouched.
-- **AI only makes empty backdrops** (light oak floor, linen, concrete, white
-  wall in [assets/backdrops](assets/backdrops)). Listings that use them are
-  flagged as AI photos on Vinted, and the files carry the IPTC
-  "composite with AI" tag.
+- **Every listing keeps an unedited photo** of the whole garment, and the
+  description says how the photos were made (backgrounds swapped, or AI made
+  from the seller's own photos, with plants and accessories only decor).
+- Listings with any AI image are **flagged as AI photos on Vinted**, and the
+  files carry the IPTC AI tag ("composite with AI" for backdrops,
+  "trained algorithmic media" for AI product photos).
 - **No camera metadata** (GPS!) is uploaded.
 
 | Style | Background | AI |
 |---|---|---|
+| AI-miljöer (Betong & solljus, Ekgolv & eukalyptus, Marmor & accessoarer, Linne & torkade blommor, Ljusgrå studio) | AI flat-lay of the garment: front, back, label | whole photo, made from your photo |
 | Ljus studio (default) | off-white studio sweep with soft shadow | no |
 | Ljusgrå studio / Varm beige | light grey / warm beige studio | no |
 | Trägolv / Linne / Ljus betong | flat-lay surface | backdrop only |
@@ -98,6 +125,9 @@ vinted sheet                        # numbered contact sheets of the inbox (for 
 vinted new --slug rab-dunjacka-m --photo IMG_1.HEIC --photo IMG_2.HEIC \
   --roles front,label --poses flat,flat --file rab.json
 vinted photos all                   # studio variants, close-ups, QA sheet per garment
+vinted ai-status                    # AI photos per garment in the chosen environment
+vinted ai-prompt <id> front         # reference photo + prompt for one AI photo (front/back/label)
+vinted ai-import <id> front out.png # add a checked AI photo to the garment
 vinted price all                    # Vinted's recommended price + similar sold items
 vinted studio                       # review page on http://127.0.0.1:8765/
 vinted upload all                   # drafts on Vinted (add --publish to publish)
@@ -148,6 +178,7 @@ inbox/       you drop raw photos here (or `vinted intake` copies chat images)
 products/    one folder per garment: originals, variants, close-ups, QA, product.json
 vinted/      the Python package
   photos.py    cut-out, backdrops, global correction, close-ups, contact sheets
+  aiphotos.py  environments and prompts for the AI product photos
   products.py  product folders, photo order, the "always one unedited photo" rule
   studio.py    local review server (web/index.html)
   lister.py    price, draft, publish

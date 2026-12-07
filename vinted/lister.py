@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 
+from . import aiphotos as aiph
 from . import pricing, products
 from .client import VintedClient, VintedError, build_draft, new_session_id
 from .pricing import resolve_price
@@ -35,6 +36,11 @@ PHOTO_NOTE = (
     "Bakgrunden är bytt i bilderna för tydlighetens skull – själva plagget är inte retuscherat, "
     "och ett oredigerat originalfoto finns med bland bilderna."
 )
+AI_NOTE = (
+    "Produktbilderna är AI-genererade utifrån mina egna foton av just det här plagget. "
+    "Ett oredigerat foto finns också med bland bilderna."
+)
+PROPS_NOTE = "Växter och accessoarer på bilderna är bara dekor och ingår inte."
 
 
 def _log_row(num: str, product: str, brand: str, size: str, condition: str, colour: str,
@@ -95,14 +101,20 @@ def ensure_ids(product: dict[str, Any], rv: Resolver) -> list[str]:
 
 
 def compose_description(product: dict[str, Any], slots: Optional[list[dict[str, Any]]] = None) -> str:
-    """The description as posted: the text + optional footer + a photo note when backdrops were swapped."""
+    """The description as posted: the text + optional footer + a note on how the photos were made
+    (AI photos, and their decor, or swapped backdrops)."""
     cfg = products.settings()
     parts = [(product["listing"].get("description") or "").strip()]
     if (cfg.get("description_footer") or "").strip():
         parts.append(cfg["description_footer"].strip())
     slots = slots if slots is not None else products.listing_files(product)
-    if cfg.get("photo_note", True) and any(s["kind"] == "styled" for s in slots):
-        parts.append(PHOTO_NOTE)
+    if cfg.get("photo_note", True):
+        ai = [s for s in slots if s["kind"] == "ai"]
+        if ai:
+            props = any(aiph.SCENES.get(s["style"], {}).get("props") for s in ai)
+            parts.append(AI_NOTE + (" " + PROPS_NOTE if props else ""))
+        elif any(s["kind"] == "styled" for s in slots):
+            parts.append(PHOTO_NOTE)
     return "\n\n".join(p for p in parts if p)
 
 
