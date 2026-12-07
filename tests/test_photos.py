@@ -107,3 +107,23 @@ def test_shared_white_balance_ignores_close_ups():
     g = ph.shared_gains([wall, label])
     assert g[0] < 1 < g[2]
     assert ph.shared_gains([label]) == [1.0, 1.0, 1.0]
+
+
+def test_plain_fabric_loses_invented_texture_but_keeps_seams_and_floor():
+    from PIL import Image
+
+    from vinted import aiphotos
+
+    yy, xx = np.mgrid[0:96, 0:96]
+    floor = 180 + np.random.default_rng(1).normal(0, 6, (96, 96))
+    swirl = 110 + 5 * np.sin(xx / 2.2) * np.cos(yy / 3.1)  # the faint pattern image models invent
+    alpha = np.zeros((96, 96))
+    alpha[16:80, 16:80] = 1.0
+    g = np.where(alpha > 0, swirl, floor)
+    g[16:80, 47:49] = 40  # a seam
+    src = np.repeat(np.clip(g, 0, 255).round()[..., None], 3, axis=2).astype(np.uint8)
+    out = np.asarray(aiphotos.smooth_plain(Image.fromarray(src), alpha, grain=0)).astype(float)
+    assert (out[alpha == 0] == src[alpha == 0]).all()
+    body = (slice(24, 72), slice(24, 40))
+    assert out[body].std() < 0.4 * src[body].astype(float).std()
+    assert out[30:66, 47:49].mean() < 60

@@ -114,6 +114,75 @@ def test_owner_can_turn_off_the_ai_marking(monkeypatch):
     assert not lister.ai_flag(slots)
 
 
+def _live_product(tmp_path):
+    p = _ai_product(id="07-skjorta", status="live", vinted={"item_id": 5},
+                    listing={"title": "Skjorta", "description": "Fin.", "price": 200.0})
+    for f in ("ai/ai-concrete/front.jpg", "ai/ai-concrete/back.jpg", "ai/ai-concrete/label.jpg", "details/01.jpg",
+              "variants/01-a/original.jpg", "variants/02-b/original.jpg", "variants/03-c/original.jpg"):
+        (tmp_path / "07-skjorta" / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "07-skjorta" / f).write_bytes(b"jpg")
+    return p
+
+
+def test_new_photos_on_a_live_listing_change_nothing_else(tmp_path, monkeypatch):
+    import copy
+
+    from vinted import lister
+    from vinted.client import VintedClient
+
+    monkeypatch.setattr(products, "PRODUCTS", tmp_path)
+    monkeypatch.setattr(products, "settings", lambda: {"default_style": "ai-concrete", "ai_flag": False})
+    monkeypatch.setattr(lister, "_log_row", lambda *a, **k: None)
+    item = {"id": 5, "title": "Skjorta", "description": "Fin.", "brand_dto": {"title": "Tommy Hilfiger"}, "brand_id": 1,
+            "catalog_id": 536, "price": {"amount": "200.0"}, "currency": "SEK", "package_size_id": 1, "color1_id": 9,
+            "item_attributes": [{"code": "condition", "ids": [1]}, {"code": "size", "ids": [208]},
+                                {"code": "material", "ids": [44]}],
+            "photos": [{"id": 1}, {"id": 2}, {"id": 3}]}
+
+    class Vinted:  # Vinted's side: the listing, photo uploads and the edit
+        host, currency, put, uploads = "www.vinted.se", "SEK", None, []
+        _edit_draft = VintedClient._edit_draft
+
+        def get_item_edit(self, item_id):
+            it = copy.deepcopy(item)
+            if self.put:
+                it["photos"] = [{"id": a["id"]} for a in self.put["assigned_photos"]]
+            return it
+
+        def upload_photo(self, path, sid):
+            self.uploads.append(sid)
+            return {"id": 900 + len(self.uploads)}
+
+        def update_live_item(self, item_id, draft):
+            self.put = draft
+
+    c = Vinted()
+    p = _live_product(tmp_path)
+    lister.update_live_photos(p, client=c)
+    as_before, _ = VintedClient._edit_draft(c, dict(item), {})
+    rest = lambda d: {k: v for k, v in d.items() if k not in ("assigned_photos", "temp_uuid")}
+    assert rest(c.put) == rest(as_before)  # title, text, price, size, condition... sent back unchanged
+    assert [a["id"] for a in c.put["assigned_photos"]] == [901, 902, 903, 904, 905]
+    assert set(c.uploads) == {c.put["temp_uuid"]}
+    assert p["status"] == "published" and p["vinted"]["photo_ids"] == [901, 902, 903, 904, 905]
+
+
+def test_live_listing_only_takes_new_photos(tmp_path, monkeypatch):
+    from vinted import lister
+    from vinted.client import VintedError
+
+    monkeypatch.setattr(products, "PRODUCTS", tmp_path)
+    monkeypatch.setattr(products, "settings", lambda: {"default_style": "ai-concrete"})
+    p = _live_product(tmp_path)
+    with pytest.raises(ValueError):
+        studio.apply_edit(p, {"listing": {"title": "Ny titel"}})
+    studio.apply_edit(p, {"pick": {"on": ["ai:back", "ai:front"], "off": ["ai:label"]}})
+    assert [s["key"] for s in products.resolve_slots(p) if s["included"]][:2] == ["ai:back", "ai:front"]
+    for action in (lister.upload_product, lister.price_product, lister.publish_product):
+        with pytest.raises(VintedError):  # never a second listing or a new price
+            action(p, client=object())
+
+
 def test_ai_photo_import_is_tagged_and_replaces_the_old_one(tmp_path, monkeypatch):
     from PIL import Image
 

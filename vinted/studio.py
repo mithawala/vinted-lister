@@ -278,6 +278,8 @@ def apply_edit(product: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("pick must be {on: [keys], off: [keys]}")
     if product.get("status") == "published" and (changes or pick is not None):
         raise ValueError("annonsen är redan publicerad - ändra den på Vinted")
+    if product.get("status") == "live" and "listing" in changes:
+        raise ValueError("publicerad annons: här byts bara bilderna - text och pris ändrar du på Vinted")
     products.update(product, changes)
     if pick is not None:  # after a style change in the same request, so it applies to that style's photos
         products.choose_photos(product, pick["on"], pick["off"])
@@ -492,7 +494,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "price-missing"]:
             price_missing()
             return self._json(200, {"auth": auth_state()})
-        if not (len(parts) == 4 and parts[:2] == ["api", "products"] and parts[3] in ("draft", "publish", "price")):
+        if not (len(parts) == 4 and parts[:2] == ["api", "products"] and parts[3] in ("draft", "publish", "price", "photos")):
             return self._error(404, "not found")
         from . import lister
 
@@ -513,6 +515,8 @@ class Handler(BaseHTTPRequestHandler):
                     lister.price_product(product, force=not product.get("price_locked"))
                 elif parts[3] == "draft":
                     lister.upload_product(product)
+                elif parts[3] == "photos":
+                    lister.update_live_photos(product)
                 else:
                     lister.publish_product(product)
                 return self._json(200, view(products.load(pid)))

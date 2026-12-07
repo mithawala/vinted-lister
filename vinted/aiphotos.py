@@ -20,6 +20,9 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+import numpy as np
+from PIL import Image
+
 ROLES = ("front", "back", "label")
 ROLE_NAMES = {"front": "framsida", "back": "baksida", "label": "etikett"}
 
@@ -70,8 +73,10 @@ SCENES: dict[str, dict[str, Any]] = {
 }
 
 _EXACT = ("Keep every seam, panel and detail exactly where it is; do not add, remove, fix or invent anything, and do "
-          "not make it look newer than in the photo. Plain fabrics stay plain: no pattern, print or texture that is "
-          "not in the photo.")
+          "not make it look newer than in the photo. Plain fabrics stay plain: an even, uniform weave with no swirls, "
+          "waves, marbling, mottling, paisley, floral or other tonal pattern - no pattern, print or texture that is "
+          "not in the photo. Checks, stripes and plaids keep the same size relative to the garment as in the photo "
+          "(count them between two buttons). Keep the colours as in the photo: no brighter or more saturated.")
 _FRAME = ("Nothing overlaps the {kind}. The whole {kind} is visible with some space around it, centred, filling most "
           "of the frame. Natural colours, sharp focus, tall portrait format (3:4).")
 
@@ -109,8 +114,9 @@ def build_prompt(product: dict[str, Any], role: str, scene: str) -> str:
     hanging = ref.get("pose") == "hanging"
     flaw = (brief.get("flaws") or {}).get(role)
     keep = f" Keep this wear clearly visible, exactly as in the photo: {flaw}." if flaw else ""
-    hanger = (f" Remove the hanger completely: no hook and no white plastic anywhere. Where the hanger crosses the "
-              f"{kind} in the photo, show the {kind} itself (its lining, collar or label) instead.") if hanging else ""
+    hanger = (f" Remove the hanger completely: no hanger, hook or clip anywhere, whether wood, metal or plastic. "
+              f"Where the hanger crosses the {kind} in the photo, show the {kind} itself (its lining, collar or label) "
+              f"instead.") if hanging else ""
     shows = {"front": f"this exact {kind}", "back": f"the back of this exact {kind}",
              "label": f"the brand label inside this exact {kind}"}[role]
     head = (f"Second-hand clothing product photo. The attached photo is the ONLY reference for the garment: it shows "
@@ -137,3 +143,44 @@ def build_prompt(product: dict[str, Any], role: str, scene: str) -> str:
                 f"Light: {sc['light']}. Sharp focus on the label, natural colours, tall portrait format (3:4). "
                 "No hands, no props.")
     return f"{head} {body}"
+
+
+def _box(a: np.ndarray, r: int) -> np.ndarray:
+    """Mean over a (2r+1) x (2r+1) window, edges repeated."""
+    p = np.pad(a, ((r, r), (r, r)) + ((0, 0),) * (a.ndim - 2), mode="edge")
+    c = np.zeros((p.shape[0] + 1, p.shape[1] + 1) + p.shape[2:])
+    c[1:, 1:] = p.cumsum(0).cumsum(1)
+    k = 2 * r + 1
+    return (c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]) / (k * k)
+
+
+def smooth_plain(im: Image.Image, alpha: Optional[np.ndarray] = None, radius: int = 4, eps: float = 12.0,
+                 grain: float = 2.5, seed: int = 7) -> Image.Image:
+    """Take out the faint swirly texture image models invent on plain fabric (oxford, chambray, poplin).
+
+    It only shows when you zoom in, but there it reads as a paisley or jacquard weave the garment
+    does not have. A guided (edge-preserving) filter evens out low-contrast texture and keeps what
+    has real contrast - seams, stitching, buttons, pockets, logos and the shading of folds. Only the
+    garment is touched (``alpha``; by default the largest object the segmentation model finds, so
+    the floor and the decor keep their texture), and a fine, even grain goes back on so the cloth
+    still looks like cloth. For plain garments only: it would also soften a fine check or print.
+    """
+    rgb = np.asarray(im.convert("RGB"), dtype=np.float64)
+    if alpha is None:
+        from scipy import ndimage as ndi
+
+        from . import photos as ph
+
+        alpha = ph.garment_alpha(im)
+        lab, n = ndi.label(alpha > 0.5)
+        if n:
+            biggest = np.argmax(ndi.sum(alpha > 0.5, lab, index=np.arange(1, n + 1))) + 1
+            alpha = alpha * ndi.binary_dilation(lab == biggest, iterations=3)
+    mean = _box(rgb, radius)
+    var = _box(rgb * rgb, radius) - mean * mean
+    a = var / (var + eps * eps)
+    out = _box(a, radius) * rgb + _box(mean - a * mean, radius)
+    if grain:
+        out += np.random.default_rng(seed).normal(0.0, grain, rgb.shape[:2])[..., None]
+    w = np.clip(alpha, 0.0, 1.0)[..., None]
+    return Image.fromarray(np.clip(w * out + (1 - w) * rgb, 0, 255).round().astype(np.uint8))

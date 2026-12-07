@@ -5,14 +5,21 @@ Product flow (products/NN-slug, see products.py):
     upload_product()  -> uploads the chosen photos and creates/updates a DRAFT
     publish_product() -> publishes the draft (creates/refreshes it first if needed)
 
+Live listings: import_live() brings a published listing in for new photos,
+update_live_photos() swaps its photos and nothing else.
+
 Legacy flow: create_listing(spec) uploads photos, creates a DRAFT, optionally
 files the photos into posted/NN-slug/ and appends a row to LISTINGS.md.
 """
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Any, Optional
+
+from curl_cffi import requests as cffi
 
 from . import aiphotos as aiph
 from . import pricing, products
@@ -24,6 +31,8 @@ ROOT = Path(__file__).resolve().parent.parent
 INBOX = ROOT / "inbox"
 POSTED = ROOT / "posted"
 LISTINGS = ROOT / "LISTINGS.md"
+#: Listings already on Vinted: never uploaded as a new draft or repriced from here.
+LIVE_STATUSES = ("live", "published")
 
 _HEADER = (
     "# Listings Log\n\n"
@@ -169,6 +178,8 @@ def price_product(product: dict[str, Any], client: Optional[VintedClient] = None
     Brands Vinted doesn't know get no suggestion; then the band comes from
     comparable active listings instead (marked with source "active").
     """
+    if product.get("status") in LIVE_STATUSES:
+        raise VintedError("annonsen är redan publicerad - priset ändrar du på Vinted")
     c = client or VintedClient()
     rv = Resolver(c)
     problems = ensure_ids(product, rv)
@@ -211,6 +222,8 @@ def price_product(product: dict[str, Any], client: Optional[VintedClient] = None
 def upload_product(product: dict[str, Any], publish: bool = False,
                    client: Optional[VintedClient] = None) -> dict[str, Any]:
     """Upload the chosen photos and create (or refresh) the Vinted draft."""
+    if product.get("status") in LIVE_STATUSES:  # it would become a second, new listing
+        raise VintedError("annonsen är redan publicerad - nya bilder byter du med Byt bilderna i annonsen")
     c = client or VintedClient()
     rv = Resolver(c)
     problems = ensure_ids(product, rv)
@@ -291,6 +304,8 @@ def publish_product(product: dict[str, Any], client: Optional[VintedClient] = No
     V = product.setdefault("vinted", {})
     if product.get("status") == "published":
         return product
+    if product.get("status") == "live":
+        raise VintedError("annonsen är redan publicerad - nya bilder byter du med Byt bilderna i annonsen")
     if product.get("status") != "draft" or product.get("dirty") or not V.get("draft_id"):
         upload_product(product, publish=False, client=c)
     res = c.publish_draft(V["draft_id"])
@@ -300,6 +315,120 @@ def publish_product(product: dict[str, Any], client: Optional[VintedClient] = No
     product["status"] = "published"
     products.save(product)
     _log_product(product, "published", c.host)
+    return product
+
+
+# --------------------------------------------------------------------------- new photos for live listings
+def import_live(item_id: int, client: Optional[VintedClient] = None) -> dict[str, Any]:
+    """A published listing as a studio product whose photos can be redone (status ``live``).
+
+    The listing's photos are downloaded into the product (``source/`` keeps them as a backup):
+    they are the references for new AI photos and stay available in the studio. Title, text,
+    price and everything else stay as they are on Vinted - only ``update_live_photos`` changes
+    the listing, and only its photos. Importing a listing again reopens its product.
+    """
+    c = client or VintedClient()
+    item_id = int(item_id)
+    for p in products.all_products():
+        if (p.get("vinted") or {}).get("item_id") == item_id:
+            p["status"] = "live"
+            products.save(p)
+            return p
+    it = c.get_item_edit(item_id)
+    if not it or it.get("is_draft"):
+        raise VintedError(f"{item_id} är ingen publicerad annons på kontot")
+    photos = [p for p in it.get("photos") or [] if p.get("full_size_url") or p.get("url")]
+    if not photos:
+        raise VintedError(f"annonsen {item_id} har inga bilder")
+    tmp = Path(tempfile.mkdtemp(prefix="vinted-live-"))
+    try:
+        files = []
+        for n, p in enumerate(photos, 1):
+            # a plain request: the photos are public, the session's token stays with Vinted's API
+            r = cffi.get(p.get("full_size_url") or p["url"], impersonate="chrome", timeout=60)
+            if r.status_code != 200 or not r.content:
+                raise VintedError(f"kunde inte hämta bild {n} från annonsen ({r.status_code})")
+            (tmp / f"vinted-{item_id}-{n}.jpg").write_bytes(r.content)
+            files.append(tmp / f"vinted-{item_id}-{n}.jpg")
+        product = products.new_product(files, it.get("title") or f"annons {item_id}", move_sources=False)
+        backup = products.folder(product) / "source"
+        backup.mkdir(exist_ok=True)
+        for f in files:
+            shutil.move(str(f), backup / f.name)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    attrs = {a.get("code"): a.get("ids") or [] for a in it.get("item_attributes") or []}
+    price = it.get("price")
+    price = price.get("amount") if isinstance(price, dict) else price
+    products.update(product, {
+        "status": "live",
+        "listing": {
+            "title": it.get("title") or "",
+            "description": it.get("description") or "",
+            "brand": (it.get("brand_dto") or {}).get("title"),
+            "brand_id": it.get("brand_id"),
+            "catalog_id": it.get("catalog_id"),
+            "size_id": (attrs.get("size") or [None])[0],
+            "condition": next((k for k, (cid, _) in products.CONDITIONS.items() if attrs.get("condition") == [cid]),
+                              "very_good"),
+            "price": float(price) if price is not None else None,
+            "color_ids": [x for x in (it.get("color1_id"), it.get("color2_id")) if x],
+            "material_ids": attrs.get("material") or [],
+            "package_size_id": it.get("package_size_id"),
+        },
+        "vinted": {"item_id": item_id, "url": f"https://{c.host}/items/{item_id}",
+                   "edit_url": f"https://{c.host}/items/{item_id}/edit",
+                   "photo_ids": [p.get("id") for p in it.get("photos") or []], "imported_at": products.now_iso()},
+        "notes": "Publicerad annons: här byts bara bilderna. Titel, text, pris och allt annat är kvar som på Vinted.",
+    })
+    products.save(product)
+    return product
+
+
+def _kept_fields(c: VintedClient, it: dict[str, Any]) -> dict[str, Any]:
+    """What a buyer sees of a listing apart from its photos (to check a photo swap left it alone)."""
+    d, _ = c._edit_draft(dict(it), {})
+    return {"title": d.get("title"), "description": d.get("description"), "price": d.get("price"),
+            "brand": d.get("brand_id"), "category": d.get("catalog_id"), "package size": d.get("package_size_id"),
+            "colours": sorted(d.get("color_ids") or []), "unisex": d.get("is_unisex"),
+            "attributes": sorted((a.get("code"), tuple(sorted(a.get("ids") or []))) for a in d.get("item_attributes") or []),
+            "measurements": (d.get("measurement_length"), d.get("measurement_width"))}
+
+
+def update_live_photos(product: dict[str, Any], client: Optional[VintedClient] = None) -> dict[str, Any]:
+    """Replace the photos of a live listing with the ones chosen in the studio. Nothing else changes:
+    the edit is built from the listing as it is on Vinted right now, with only the photos swapped,
+    and checked against the listing afterwards."""
+    if product.get("status") != "live" or not (product.get("vinted") or {}).get("item_id"):
+        raise VintedError("bara publicerade annonser från `vinted import-live` får nya bilder här")
+    c = client or VintedClient()
+    V = product["vinted"]
+    item_id = int(V["item_id"])
+    slots = products.listing_files(product)
+    if not slots:
+        raise VintedError("inga bilder valda")
+    it = c.get_item_edit(item_id)
+    it["id"] = item_id
+    before = _kept_fields(c, it)
+    draft, sid = c._edit_draft(it, {})
+    ids = [c.upload_photo(s["path"], sid)["id"] for s in slots]
+    draft["assigned_photos"] = [{"id": i, "orientation": 0} for i in ids]
+    draft["ai_photo"] = bool(draft.get("ai_photo")) or ai_flag(slots)
+    c.update_live_item(item_id, draft)
+    after_it = c.get_item_edit(item_id)
+    after_it["id"] = item_id
+    now = [p.get("id") for p in after_it.get("photos") or []]
+    V.update(photo_ids=now, photos=len(now), photos_updated_at=products.now_iso())
+    product["status"] = "published"
+    product["dirty"] = False
+    products.save(product)
+    _log_product(product, "new photos", c.host)
+    after = _kept_fields(c, after_it)
+    changed = [k for k in before if before[k] != after[k]]
+    if now != ids:
+        raise VintedError(f"Vinted visar {len(now)} bilder i stället för de {len(ids)} valda - kolla annonsen")
+    if changed:
+        raise VintedError("bilderna är bytta, men Vinted ändrade också " + ", ".join(changed) + " - kolla annonsen")
     return product
 
 

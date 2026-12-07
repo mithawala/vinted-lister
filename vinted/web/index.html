@@ -66,6 +66,7 @@ main{padding:14px}
 .chip{font-size:12px;border-radius:999px;padding:3px 9px;white-space:nowrap;font-weight:600}
 .st-review{background:var(--amber-bg);color:var(--amber)}.st-draft{background:var(--teal-bg);color:var(--accent)}
 .st-published{background:var(--green-bg);color:var(--green)}.st-dirty{background:#fff;border:1px solid var(--amber);color:var(--amber)}
+.st-live{background:#efe9ff;color:#5b3fb5}
 .card-body{display:grid;grid-template-columns:minmax(0,1fr);gap:0}
 .split{display:none}
 @media(min-width:900px){
@@ -127,6 +128,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:0 0 4px}
 .field input[type=checkbox]{width:auto;margin-right:6px}
 .field textarea{min-height:180px;resize:vertical;line-height:1.5}
 .field input:focus,.field select:focus,.field textarea:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+.field input:disabled,.field select:disabled,.field textarea:disabled{background:var(--bg);color:var(--muted);cursor:not-allowed;opacity:1}
 .count{float:right;font-size:11px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .band{background:#f7f7f5;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;margin:-4px 0 12px}
@@ -191,7 +193,7 @@ details.sold{font-size:13px;margin-bottom:12px}details.sold ul{margin:6px 0 0;pa
 <div class="toast" id="toast" hidden></div>
 <script>
 const TOKEN = "__STUDIO_TOKEN__";
-const STATUS = {review: "Att granska", draft: "Utkast på Vinted", published: "Publicerad"};
+const STATUS = {review: "Att granska", draft: "Utkast på Vinted", published: "Publicerad", live: "Publicerad – nya bilder att godkänna"};
 let S = {products: [], styles: [], conditions: [], settings: {}, rev: ""};
 let tab = localStorage.getItem("vs-tab") || "review";
 const busy = new Set();
@@ -231,10 +233,11 @@ async function load(force) {
 
 function render() {
   const counts = {review: 0, draft: 0, published: 0};
-  S.products.forEach((p) => counts[p.status] = (counts[p.status] || 0) + 1);
+  // live listings waiting for new photos are reviewed with the new garments
+  S.products.forEach((p) => { const k = p.status === "live" ? "review" : p.status; counts[k] = (counts[k] || 0) + 1; });
   const tabs = [["review", "Att granska"], ["draft", "Utkast"], ["published", "Publicerade"], ["all", "Alla"]];
   $("#tabs").innerHTML = tabs.map(([k, l]) => `<button class="tab" role="tab" data-tab="${k}" aria-selected="${tab === k}">${l} (${k === "all" ? S.products.length : counts[k] || 0})</button>`).join("");
-  const items = S.products.filter((p) => tab === "all" || p.status === tab);
+  const items = S.products.filter((p) => tab === "all" || p.status === tab || (tab === "review" && p.status === "live"));
   $("#list").innerHTML = items.length ? items.map(card).join("") :
     `<p class="empty">${S.products.length ? "Inget här just nu." : "Inga plagg ännu – lägg bilder i <b>inbox</b> och be Copilot att köra."}</p>`;
   renderAuth();
@@ -275,25 +278,31 @@ function renderBulk() {
   const review = S.products.filter((p) => p.status === "review");
   const save = toSave(), changed = save.length - review.length;
   const drafts = S.products.filter((p) => p.status === "draft");
-  if (!A.logged_in || (!save.length && !drafts.length)) { el.hidden = true; return; }
+  const live = S.products.filter((p) => p.status === "live");
+  if (!A.logged_in || (!save.length && !drafts.length && !live.length)) { el.hidden = true; return; }
   el.hidden = false;
   const missing = review.filter((p) => !p.listing.price).length;
   const info = bulkRunning ? "Arbetar…" : A.pricing ? `Hämtar Vinteds pris (${missing} kvar)…`
-    : review.length ? `${review.length} plagg att granska` : changed ? `${changed} utkast är ändrade` : `${drafts.length} utkast på Vinted`;
+    : review.length ? `${review.length} plagg att granska` : changed ? `${changed} utkast är ändrade`
+    : live.length ? `${live.length} publicerade annonser med nya bilder att godkänna` : `${drafts.length} utkast på Vinted`;
   const saveLabel = !review.length ? `Uppdatera ${changed} utkast` : changed ? `Spara alla ${save.length} som utkast` : `Spara alla ${review.length} som utkast`;
   el.innerHTML = `<span>${info}</span><span>` +
     (save.length ? `<button class="btn primary" data-bulk="draft" ${bulkRunning ? "disabled" : ""}>${saveLabel}</button> ` : "") +
+    (live.length ? `<button class="btn primary" data-bulk="photos" ${bulkRunning ? "disabled" : ""}>Byt bilderna i alla ${live.length} annonser</button> ` : "") +
     (drafts.length ? `<button class="btn" data-bulk="publish" ${bulkRunning ? "disabled" : ""}>Publicera alla ${drafts.length} utkast</button>` : "") + `</span>`;
 }
 
+const BULK = {draft: ["Sparar utkast", "sparade som utkast"], publish: ["Publicerar", "publicerade"],
+              photos: ["Byter bilder", "har fått nya bilder"]};
 async function runBulk(action) {
-  const list = action === "draft" ? toSave() : S.products.filter((p) => p.status === "draft");
+  const list = action === "draft" ? toSave() : S.products.filter((p) => p.status === (action === "photos" ? "live" : "draft"));
   if (!list.length) return;
   if (action === "publish" && !confirm(`Publicera ${list.length} annonser på Vinted nu? De blir synliga för alla direkt.`)) return;
+  if (action === "photos" && !confirm(`Byt bilderna i ${list.length} publicerade annonser nu? Titel, text, pris och allt annat lämnas som det är.`)) return;
   bulkRunning = true; renderBulk();
   let ok = 0;
   for (const [i, p] of list.entries()) {
-    toast(`${action === "draft" ? "Sparar utkast" : "Publicerar"} ${i + 1}/${list.length}: ${p.listing.title || p.id}`);
+    toast(`${BULK[action][0]} ${i + 1}/${list.length}: ${p.listing.title || p.id}`);
     busy.add(p.id);
     try { replaceCard(await api("POST", `/api/products/${encodeURIComponent(p.id)}/${action}`)); ok++; }
     catch (e) { toast(`${p.listing.title || p.id}: ${e.message}`); await new Promise((r) => setTimeout(r, 2500)); }
@@ -301,7 +310,7 @@ async function runBulk(action) {
   }
   bulkRunning = false;
   await load(true);
-  toast(`${ok} av ${list.length} ${action === "draft" ? "sparade som utkast" : "publicerade"} ✓`);
+  toast(`${ok} av ${list.length} ${BULK[action][1]} ✓`);
 }
 
 const ZOOM_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>`;
@@ -365,6 +374,9 @@ function card(p) {
   let actions;
   if (p.status === "published") {
     actions = `<a class="btn primary" href="${esc(V.url)}" target="_blank" rel="noopener">Visa annonsen ↗</a>`;
+  } else if (p.status === "live") {
+    actions = `<button class="btn primary" data-action="photos" ${isBusy ? "disabled" : ""}>Byt bilderna i annonsen</button>
+      <a class="btn" href="${esc(V.url)}" target="_blank" rel="noopener">Visa annonsen ↗</a>`;
   } else if (p.status === "draft") {
     actions = (p.dirty ? `<button class="btn" data-action="draft" ${isBusy ? "disabled" : ""}>Uppdatera utkastet</button>` : "") +
       `<button class="btn primary" data-action="publish" ${isBusy ? "disabled" : ""}>Publicera</button>
@@ -373,7 +385,7 @@ function card(p) {
     actions = `<button class="btn primary" data-action="draft" ${isBusy ? "disabled" : ""}>Spara som utkast på Vinted</button>
       <button class="btn" data-action="publish" ${isBusy ? "disabled" : ""}>Publicera direkt</button>`;
   }
-  const dis = ro ? "disabled" : "";
+  const dis = ro || p.status === "live" ? "disabled" : "";  // a live listing only gets new photos here
   const A = p.ai_scene;
   const aiNote = !A || p.status === "published" ? "" : !A.active
     ? `<p class="ai-note">Inga AI-bilder i miljön <b>${esc(A.label)}</b> för plagget än – studiofotona visas så länge. Skriv <b>kör</b> till Copilot i chatten.</p>`
@@ -406,7 +418,7 @@ function card(p) {
           <div class="field"><label for="c-${esc(p.id)}">Skick</label><select id="c-${esc(p.id)}" data-field="condition" ${dis}>${conds}</select></div>
         </div>
         <div class="field"><label for="k-${esc(p.id)}">Paketstorlek (köparen betalar frakten)</label><select id="k-${esc(p.id)}" data-field="package_size" ${dis}>${pkgs}</select></div>
-        ${p.status === "published" ? "" : bandHtml}
+        ${p.status === "published" || p.status === "live" ? "" : bandHtml}
         <dl class="facts">${facts}</dl>
         <div class="field"><label for="d-${esc(p.id)}">Beskrivning <span class="count" data-count="description">${(L.description || "").length}</span></label>
           <textarea id="d-${esc(p.id)}" data-field="description" ${dis}>${esc(L.description)}</textarea></div>
@@ -666,13 +678,16 @@ document.addEventListener("click", async (ev) => {
   const action = t.dataset.action;
   if (action) {
     if (action === "publish" && !confirm("Publicera annonsen på Vinted nu? Den blir synlig för alla direkt.")) return;
+    if (action === "photos" && !confirm("Byt bilderna i den publicerade annonsen nu? Titel, text, pris och allt annat lämnas som det är.")) return;
     busy.add(id); replaceCard(p);
-    const label = {draft: "Laddar upp bilder och sparar utkast…", publish: "Publicerar…", price: "Hämtar Vinteds pris…"}[action];
+    const label = {draft: "Laddar upp bilder och sparar utkast…", publish: "Publicerar…", price: "Hämtar Vinteds pris…",
+                   photos: "Laddar upp bilderna och byter dem i annonsen…"}[action];
     const se = document.querySelector(`.card[data-id="${CSS.escape(id)}"] [data-save]`); if (se) se.textContent = label;
     try {
       const view = await api("POST", `/api/products/${encodeURIComponent(id)}/${action}`);
       busy.delete(id); replaceCard(view);
-      toast({draft: "Utkastet är sparat på Vinted ✓", publish: "Publicerad på Vinted ✓", price: "Pris hämtat ✓"}[action]);
+      toast({draft: "Utkastet är sparat på Vinted ✓", publish: "Publicerad på Vinted ✓", price: "Pris hämtat ✓",
+             photos: "Bilderna är bytta i annonsen ✓"}[action]);
     } catch (e) { busy.delete(id); await load(true); toast(e.message); }
   }
 });

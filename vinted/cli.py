@@ -287,8 +287,8 @@ def cmd_ai_import(a) -> None:
     from . import products
 
     p = products.load(a.product)
-    entry = products.add_ai_photo(p, a.role, _ai_scene(a.scene), a.file)
-    print(f"{p['id']}: {entry['file']}")
+    entry = products.add_ai_photo(p, a.role, _ai_scene(a.scene), a.file, plain=a.plain)
+    print(f"{p['id']}: {entry['file']}{'  (plain fabric smoothed)' if a.plain else ''}")
 
 
 def cmd_show(a) -> None:
@@ -376,6 +376,36 @@ def cmd_drafts(_a) -> None:
     for it in c.all_my_ads():
         if it.get("is_draft"):
             print(f"{it.get('id')}\t{_ad_price(it):.0f} kr\t{(it.get('title') or '')[:60]}")
+
+
+def cmd_import_live(a) -> None:
+    from . import lister
+
+    c = _client()
+    for ref in a.items:
+        m = re.search(r"(?:items/)?(\d{6,})", ref)
+        if not m:
+            print(f"{ref}: not a Vinted item id or link")
+            continue
+        try:
+            p = lister.import_live(int(m.group(1)), client=c)
+        except VintedError as e:
+            print(f"{ref}: FAILED {e}")
+            continue
+        print(f"{p['id']}: {len(p['photos'])} photo(s) from {p['vinted']['url']}")
+
+
+def cmd_live_photos(a) -> None:
+    from . import lister
+
+    c = _client()
+    for product in _refs(a.products, ("live",) if a.products == ["all"] else None):
+        try:
+            lister.update_live_photos(product, client=c)
+        except (VintedError, FileNotFoundError) as e:
+            print(f"{product['id']}: FAILED {e}")
+            continue
+        print(f"{product['id']}: {product['vinted'].get('photos')} new photo(s) -> {product['vinted'].get('url')}")
 
 
 def cmd_delete_draft(a) -> None:
@@ -580,6 +610,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--scene", help="default: the look chosen in the studio"); sp.set_defaults(func=cmd_ai_prompt)
     sp = sub.add_parser("ai-import", help="add a generated image as the product's AI photo")
     sp.add_argument("product"); sp.add_argument("role", choices=["front", "back", "label"]); sp.add_argument("file")
+    sp.add_argument("--plain", action="store_true",
+                    help="plain fabric (oxford, chambray...): smooth out texture the model invented on the garment")
     sp.add_argument("--scene", help="default: the look chosen in the studio"); sp.set_defaults(func=cmd_ai_import)
     sp = sub.add_parser("show", help="show a product as it will be listed")
     sp.add_argument("product"); sp.set_defaults(func=cmd_show)
@@ -592,6 +624,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_upload)
     sp = sub.add_parser("publish", help="publish product drafts ('all' = every draft) or a Vinted draft id")
     sp.add_argument("refs", nargs="+"); sp.set_defaults(func=cmd_publish)
+    sp = sub.add_parser("import-live", help="bring published listings into the studio for new photos (nothing else changes)")
+    sp.add_argument("items", nargs="+", help="item ids or links"); sp.set_defaults(func=cmd_import_live)
+    sp = sub.add_parser("live-photos", help="swap the photos of imported live listings for the ones chosen ('all' = every one)")
+    sp.add_argument("products", nargs="+"); sp.set_defaults(func=cmd_live_photos)
     sub.add_parser("drafts", help="list the drafts on your Vinted account").set_defaults(func=cmd_drafts)
     sp = sub.add_parser("delete-draft", help="delete a draft on Vinted")
     sp.add_argument("draft_id", type=int); sp.set_defaults(func=cmd_delete_draft)

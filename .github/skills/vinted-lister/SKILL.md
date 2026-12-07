@@ -176,17 +176,28 @@ for every garment not yet published, and writes "kör". Then, per garment:
    at once.
 3. Compare each result with the reference in a zoomed side-by-side (≤1280 px).
    Check:
-   - label text and size, letter for letter
+   - label text and size, letter for letter (a misspelled brand looks like a
+     fake to buyers)
    - logos, pockets, zips and colour
    - no hanger remnants
-   - no invented pattern or texture
+   - no invented pattern or texture, judged on a crop at full resolution (1:1).
+     On plain fabric the model tends to draw a faint swirly or paisley texture
+     that only shows there. Don't judge fine checks on a scaled-down crop:
+     shrinking adds moiré that looks like warped checks
+   - pattern size: as many checks between two buttons as in the photo
+   - colour: pale colours tend to come out too saturated and deep ones too
+     light; compare the garment's median colour in the photo and the image
    - every flaw in the brief is still visible
 
    If anything differs, sharpen the brief and regenerate. If the label can't be
    made exact, skip the AI label; the real label photo is used instead.
 4. `vinted ai-import <id> <role> <file>` saves the image as
    `products/<id>/ai/<scene>/<role>.jpg`, with metadata stripped and the AI tag
-   added. A draft that uses the scene is marked as changed.
+   added. A draft that uses the scene is marked as changed. For plain fabric
+   (oxford, chambray, poplin) add `--plain` to the front and back: it evens
+   out the texture the model invented, on the garment only. Seams, stitching,
+   buttons, pockets and logos stay, and the floor and decor are untouched.
+   Never use it on patterns or label close-ups.
 
 By default the listing has the AI photos first, then the real close-ups of
 flaws, then one unedited photo of the whole garment. The owner's front, back
@@ -233,6 +244,31 @@ review, go to step 8.
 Report the Vinted links. Drafts also appear among the owner's drafts in the
 Vinted app, where they can publish them too.
 
+### 9. New photos for listings that are already published
+When the owner shares links to their own published listings and wants better
+photos:
+
+1. `vinted import-live <links or ids>` downloads each listing's photos and
+   makes a product with status `live`. The downloads are also kept in
+   `source/` as a backup. Title, text, price and the rest are kept as they are
+   on Vinted.
+2. Set each photo's `role` (front/back/label) and `pose` (`hanging`/`flat`) in
+   `products/<id>/product.json`, then run `vinted photos <id>`.
+3. Make the AI photos as in step 5b.
+4. The owner approves in the studio. Live cards say **Publicerad – nya bilder
+   att godkänna** and the text fields are locked. The owner picks and orders
+   the photos, then presses **Byt bilderna i annonsen** (or **Byt bilderna i
+   alla N annonser** at the top). If the owner says so, run `vinted
+   live-photos <id|all>` instead.
+
+A published listing can't become a draft without being taken down, so the
+studio is where the owner approves. The swap builds the edit from the listing
+as it is on Vinted now and changes only the photos. The AI flag stays as it
+was unless the owner's setting turns it on, and no note is added to the
+description. Afterwards it reads the listing back and checks that the photos
+are the chosen ones and that every other field is unchanged. The product then
+becomes `published`. Never swap photos before the owner says so.
+
 ## Writing the listing (Swedish for vinted.se)
 
 - **Title** (≤ 60 chars works best): brand + type + colour + "strl" size +
@@ -253,12 +289,14 @@ vinted set <id> --file J                  merge JSON into product.json
 vinted photos <id|all> [--force]          variants, close-ups, QA sheet
 vinted ai-status [--scene S]              AI photos per garment in the chosen environment
 vinted ai-prompt <id> <role> [--scene S]  reference photo + prompt for one AI photo
-vinted ai-import <id> <role> <file> [--scene S]   add a checked AI photo
+vinted ai-import <id> <role> <file> [--plain] [--scene S]   add a checked AI photo (--plain: plain fabric)
 vinted show <id> | list                   inspect products
 vinted price <id|all> [--force]           Vinted's recommended price + similar sold
 vinted studio [--port 8765]               local review page
 vinted upload <id|all> [--publish]        create/update drafts (or publish)
 vinted publish <id|all|draft-id>          publish drafts
+vinted import-live <links|ids>            published listings -> studio, for new photos only
+vinted live-photos <id|all>               swap the photos of those listings (after the owner's OK)
 vinted drafts | delete-draft <id>         drafts on the account
 vinted catalogs|brands|colors|sizes|attributes|conditions   lookups
 vinted draft ...                          one-off draft straight from photos (legacy)

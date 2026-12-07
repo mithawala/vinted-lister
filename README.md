@@ -28,6 +28,14 @@ publish.
    want (photo 1 is the cover). Check the title, price, package size and text.
    Then press **Spara som utkast på Vinted** or **Publicera direkt**, or **Spara
    alla som utkast** for the whole batch. Or just tell the agent to publish.
+4. **Listings that are already published** can get new photos too. Give the
+   agent the links, e.g. *"gör bilderna snyggare på de här annonserna"*. The
+   listings show up in the studio under **Att granska** with the new photos.
+   Pick the photos as above and press **Byt bilderna i annonsen** (or **Byt
+   bilderna i alla N annonser**). Only the photos change; the title, text,
+   price and everything else stay as they are on Vinted, and that is checked
+   afterwards. The studio is the approval step because a published listing
+   can't become a draft without being taken down.
 
 The agent's full workflow lives in
 [.github/skills/vinted-lister/SKILL.md](.github/skills/vinted-lister/SKILL.md).
@@ -62,9 +70,13 @@ faithful:
   that must stay visible. It asks for nothing to be added, removed or made to
   look newer.
 - The agent compares every image with your photo (label text letter for letter,
-  logos, colour, invented textures, hanger remnants, flaws) and regenerates or
-  drops anything that differs. You can compare them yourself in the studio
-  with one tap.
+  logos, colour, pattern size, invented textures, hanger remnants, flaws) and
+  regenerates or drops anything that differs. You can compare them yourself in
+  the studio with one tap.
+- On plain fabric (oxford, chambray), image models tend to draw a faint swirly
+  texture that only shows when you zoom in. `vinted ai-import --plain` evens it
+  out on the garment only. Seams, stitching, buttons and logos stay, and the
+  background is untouched.
 - Close-ups of flaws are never AI. They stay real crops of your photos.
 
 Whichever photos you use:
@@ -133,11 +145,13 @@ vinted new --slug rab-dunjacka-m --photo IMG_1.HEIC --photo IMG_2.HEIC \
 vinted photos all                   # studio variants, close-ups, QA sheet per garment
 vinted ai-status                    # AI photos per garment in the chosen environment
 vinted ai-prompt <id> front         # reference photo + prompt for one AI photo (front/back/label)
-vinted ai-import <id> front out.png # add a checked AI photo to the garment
+vinted ai-import <id> front out.png # add a checked AI photo to the garment (--plain for plain fabric)
 vinted price all                    # Vinted's recommended price + similar sold items
 vinted studio                       # review page on http://127.0.0.1:8765/
 vinted upload all                   # drafts on Vinted (add --publish to publish)
 vinted publish all                  # publish the drafts
+vinted import-live <links|ids>      # published listings -> studio, to give them new photos
+vinted live-photos <id|all>         # swap in the chosen photos (nothing else changes)
 vinted list | show <id>             # what's in products/
 ```
 
@@ -185,10 +199,10 @@ inbox/       you drop raw photos here (or `vinted intake` copies chat images)
 products/    one folder per garment: originals, variants, close-ups, QA, product.json
 vinted/      the Python package
   photos.py    cut-out, backdrops, global correction, close-ups, contact sheets
-  aiphotos.py  environments and prompts for the AI product photos
+  aiphotos.py  environments and prompts for the AI product photos, plain-fabric smoothing
   products.py  product folders, photo choice and order per listing
   studio.py    local review server (web/index.html)
-  lister.py    price, draft, publish
+  lister.py    price, draft, publish, new photos for published listings
   client.py    Vinted web API (curl_cffi with Chrome TLS fingerprint)
   auth.py      `vinted login` via a real browser window
 assets/      AI-generated empty backdrop plates

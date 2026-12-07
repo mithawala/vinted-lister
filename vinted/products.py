@@ -361,17 +361,22 @@ def ai_set(product: dict[str, Any], scene: str) -> dict[str, dict[str, Any]]:
     return {a["role"]: a for a in product.get("ai_photos") or [] if a.get("scene") == scene}
 
 
-def add_ai_photo(product: dict[str, Any], role: str, scene: str, src: str | Path) -> dict[str, Any]:
+def add_ai_photo(product: dict[str, Any], role: str, scene: str, src: str | Path,
+                 plain: bool = False) -> dict[str, Any]:
     """Import a generated image as the product's AI photo for ``role`` in ``scene``
-    (``ai/<scene>/<role>.jpg``, metadata stripped, tagged as AI-generated)."""
+    (``ai/<scene>/<role>.jpg``, metadata stripped, tagged as AI-generated).
+    ``plain``: the garment is a plain fabric - take out texture the model invented (``smooth_plain``)."""
     if role not in aiph.ROLES:
         raise ValueError(f"role must be one of {', '.join(aiph.ROLES)}")
     if scene not in aiph.SCENES:
         raise ValueError(f"scene must be one of {', '.join(aiph.SCENES)}")
     ref = aiph.reference(product, role)
     rel = f"ai/{scene}/{role}.jpg"
-    ph.save_jpeg(ph.load_image(src), folder(product) / rel, ai_generated=True)
+    im = ph.load_image(src)
+    ph.save_jpeg(aiph.smooth_plain(im) if plain else im, folder(product) / rel, ai_generated=True)
     entry = {"file": rel, "scene": scene, "role": role, "source": ref["file"] if ref else None, "added": now_iso()}
+    if plain:
+        entry["plain"] = True
     others = [a for a in product.get("ai_photos") or [] if (a.get("scene"), a.get("role")) != (scene, role)]
     product["ai_photos"] = others + [entry]
     if product.get("status") == "draft" and (product.get("style") or settings()["default_style"]) == scene:
